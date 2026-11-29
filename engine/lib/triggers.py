@@ -15,6 +15,7 @@ import shutil
 import subprocess
 import tempfile
 
+from . import lock
 from .common import DeckError
 
 NAME = re.compile(r"[a-z0-9]+(?:-[a-z0-9]+)*")
@@ -171,7 +172,7 @@ def build_plugin(out, skills, cases):
         raise DeckError("two skills have the same folder name")
     for source in skills:
         shutil.copytree(str(source), str(out / "skills" / pathlib.Path(source).name),
-                        ignore=shutil.ignore_patterns("__pycache__", "*.pyc", ".DS_Store"))
+                        ignore=lock.COPY_IGNORE)
     (out / ".claude-plugin").mkdir(parents=True, exist_ok=True)
     manifest = {"name": "trigger-evals", "version": "0.0.0",
                 "skills": [f"./skills/{n}" for n in names]}

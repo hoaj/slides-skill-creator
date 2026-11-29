@@ -58,8 +58,6 @@ def build(pack_dir, sources, display=None, body=None):
     pack = pathlib.Path(pack_dir).resolve()
     manifest_path = pack / "brand.json"
     manifest = read_json(manifest_path)
-    if not sources:
-        raise GenError("give at least one font file with --src")
     sources = [pathlib.Path(s).resolve() for s in sources]
     for src in sources:
         if not src.is_file():

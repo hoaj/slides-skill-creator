@@ -41,18 +41,16 @@ def _match(var, base):
             f'or {var} starts with ({b} & "?"))')
 
 
-def _reload_script(app, base, target):
+def _reload_script(app, base):
     """AppleScript that reloads the first tab showing `base`; prints reloaded/none."""
-    t = _as_str(target) if target else None
     if app == SAFARI:
-        nav = f"set URL of t to {t}" if t else "set URL of t to (URL of t)"
         return f'''
 tell application "{app}"
   repeat with w in windows
     repeat with t in tabs of w
       set u to URL of t
       if u is not missing value and {_match("u", base)} then
-        {nav}
+        set URL of t to (URL of t)
         set current tab of w to t
         return "reloaded"
       end if
@@ -60,7 +58,6 @@ tell application "{app}"
   end repeat
   return "none"
 end tell'''
-    nav = f"set URL of t to {t}\n        " if t else ""
     return f'''
 tell application "{app}"
   repeat with w in windows
@@ -69,7 +66,7 @@ tell application "{app}"
       set i to i + 1
       set u to URL of t
       if {_match("u", base)} then
-        {nav}tell t to reload
+        tell t to reload
         set active tab index of w to i
         return "reloaded"
       end if
@@ -79,13 +76,13 @@ tell application "{app}"
 end tell'''
 
 
-def reload_existing_tab(base, target=None):
+def reload_existing_tab(base):
     """macOS only: reload a browser tab showing `base`. Returns (app or None, note)."""
     note = ""
     for app in CHROMIUM + (SAFARI,):
         if not _running(app):
             continue
-        ok, out = _osascript(_reload_script(app, base, target))
+        ok, out = _osascript(_reload_script(app, base))
         if ok and out == "reloaded":
             return app, ""
         if not ok and ("-1743" in out or "not allowed" in out.lower()):
@@ -94,17 +91,16 @@ def reload_existing_tab(base, target=None):
     return None, note
 
 
-def open_deck(path, slide=None):
+def open_deck(path):
     """Reload the tab showing the deck, or open it. Returns a one-line message."""
     path = pathlib.Path(path).resolve()
     base = path.as_uri()
-    target = f"{base}#/{slide}" if slide else None
     if platform.system() == "Darwin":
-        app, note = reload_existing_tab(base, target)
+        app, note = reload_existing_tab(base)
         if app:
             return f"Reloaded {path.name} in its {app} tab."
-        subprocess.run(["open", target or base] if target else ["open", str(path)], check=False)
+        subprocess.run(["open", str(path)], check=False)
         return f"Opened {path.name} in a new tab." + (f"\n{note}" if note else "")
-    webbrowser.open(target or base)
+    webbrowser.open(base)
     return (f"Opened {path.name}. After the next rebuild, reload that tab "
             "(the deck keeps its slide); tab reuse is macOS-only.")

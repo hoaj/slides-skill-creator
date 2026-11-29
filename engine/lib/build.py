@@ -18,12 +18,11 @@ import re
 import sys
 
 from . import layouts, packs, playbook, textchecks
-from .common import RUNTIME, DeckError, display, ensure_outside_skill
+from .common import RUNTIME, RUNTIME_MARKERS, DeckError, display, ensure_outside_skill
 
 # An inlined SVG's XML prolog means nothing inside an HTML document.
 XML_PROLOG = re.compile(r"^\s*<\?xml[^>]*\?>\s*")
 STAGE_OR_SLIDE = re.compile(r"<(?:main|section)\b[^>]*>", re.S)
-THEME_ATTR = re.compile(r'\bdata-theme="([^"]*)"')
 CLASSIFICATION_ATTR = re.compile(r'\bdata-classification="([^"]*)"')
 FRAME = re.compile(r'class="[^"]*\bdeck-frame\b[^"]*"')
 STAGE_TAG = re.compile(r'<[a-z]+\b[^>]*\bid="deckStage"[^>]*>', re.S)
@@ -32,20 +31,8 @@ LAYOUT_ATTR = re.compile(r'\bdata-layout="([^"]*)"')
 FONT_URL = re.compile(r"""url\(\s*(['"]?)(fonts/[^'")\s]+)\1\s*\)""")
 FONT_TYPES = {".woff2": "font/woff2", ".woff": "font/woff", ".ttf": "font/ttf", ".otf": "font/otf"}
 
-RUNTIME_MARKERS = {
-    "/*__VIEWPORT__*/": "viewport-base.css",
-    "/*__WIDGETS_CSS__*/": "widgets.css",
-    "/*__CHROME__*/": "chrome.css",
-    "/*__WIDGETS_JS__*/": "widgets.js",
-    "/*__CONTROLLER_JS__*/": "deck-controller.js",
-    "/*__CONTRAST_JS__*/": "contrast-guard.js",
-    "/*__EDIT_ICONS_JS__*/": "edit-icons.js",
-    "/*__PPTXGEN_JS__*/": "pptxgen.bundle.js",
-    "/*__PPTX_EXPORT_JS__*/": "pptx-export.js",
-}
 
-
-def pptx_font_facts(pack, html=""):
+def pptx_font_facts(pack, html):
     """Everything the PowerPoint export needs to know about a pack's font files.
 
     Returns (weight -> {name, bold}, natural line height, missing codepoints).
@@ -59,7 +46,7 @@ def pptx_font_facts(pack, html=""):
 
     Needs fontTools, and only for a pack with font files.
     """
-    files = sorted(pack.path("fonts").glob("*.woff2")) if pack.path("fonts").is_dir() else []
+    files = pack.font_files()
     if not files:
         return {}, None, []
     try:
@@ -77,6 +64,7 @@ def pptx_font_facts(pack, html=""):
             ft = TTFont(p)
             family, sub = ft["name"].getDebugName(1), ft["name"].getDebugName(2)
             weight = ft["OS/2"].usWeightClass
+            sub = sub or ("Regular", "Bold", "Italic", "Bold Italic")[ft["head"].macStyle & 3]
             hhea, upem = ft["hhea"], ft["head"].unitsPerEm
             covered |= set(ft.getBestCmap())
         except Exception:
@@ -84,16 +72,17 @@ def pptx_font_facts(pack, html=""):
         bold, italic = standard.get(sub, (False, sub.endswith("Italic")))
         if italic:
             continue                      # the map is keyed by weight; italic uses the flag
-        fonts[str(weight)] = {"name": family if sub in standard
-                              else f"{family} {sub}".replace(" Italic", "").strip(),
-                              "bold": bold}
+        if family:
+            fonts[str(weight)] = {"name": family if sub in standard
+                                  else f"{family} {sub}".replace(" Italic", "").strip(),
+                                  "bold": bold}
         if natural is None:
             natural = round((hhea.ascender - hhea.descender) / upem, 4)
     used = {ord(c) for c in html if ord(c) > 0x7F}
     return fonts, natural, sorted(used - covered) if covered else []
 
 
-def brand_config_js(pack, html=""):
+def brand_config_js(pack, html):
     """The window.DeckBrand script: the only brand data the runtime reads."""
     m = pack.manifest
     cfg = {
@@ -133,7 +122,7 @@ def _check_template(html, template, pack):
         raise DeckError(f'{name}: no <div class="deck-frame"> block. See engine/docs/html-template.md')
     themes = {t["value"] for t in m["themes"]}
     for tag in STAGE_OR_SLIDE.findall(html):
-        theme = THEME_ATTR.search(tag)
+        theme = layouts.THEME_ATTR.search(tag)
         if theme and theme.group(1) not in themes:
             raise DeckError(f"{name}: data-theme=\"{theme.group(1)}\" is not a theme of Brand "
                             f"pack '{pack.slug}'. Themes: {', '.join(sorted(themes))}")

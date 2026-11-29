@@ -42,9 +42,9 @@ class UpgradeError(Exception):
     pass
 
 
-def git(cwd, *args, check=True):
+def git(cwd, *args):
     result = subprocess.run(["git", "-C", str(cwd), *args], capture_output=True, text=True)
-    if check and result.returncode:
+    if result.returncode:
         raise UpgradeError(f"git {' '.join(args)}: {result.stderr.strip()}")
     return result.stdout.strip()
 
@@ -77,10 +77,10 @@ def render_starter(release_root, values):
 
 
 def migrate(brands_dir, old, new):
-    """Run migrations/format_N.py for N in old+1..new on every Brand pack. Returns (steps, flags)."""
+    """Run migrations/format_N.py for N in old+1..new on every Brand pack. Returns the flags."""
     if new < old:
         raise UpgradeError(f"this release reads Brand pack format {new}, older than the skill's {old}")
-    steps, flags = [], []
+    flags = []
     packs = sorted(p for p in pathlib.Path(brands_dir).iterdir() if (p / "brand.json").is_file())
     for number in range(old + 1, new + 1):
         script = RELEASE / "migrations" / f"format_{number}.py"
@@ -94,8 +94,7 @@ def migrate(brands_dir, old, new):
             found = json.loads((pack / "brand.json").read_text(encoding="utf-8")).get("formatVersion")
             if found != number:
                 raise UpgradeError(f"the migration to format {number} left {pack.name} at format {found}")
-        steps.append(number)
-    return steps, flags
+    return flags
 
 
 def write_decisions(state):
@@ -111,25 +110,25 @@ def write_decisions(state):
     (STATE / "decisions.md").write_text("\n".join(lines), encoding="utf-8")
 
 
-def read_decisions():
-    """[(title, decision)] from decisions.md, or an error naming the items still open."""
+def read_decisions(items):
+    """[(title, decision)] for every item in decisions.md, or an error naming the ones still open."""
     text = (STATE / "decisions.md").read_text(encoding="utf-8")
-    found = re.findall(r"^## \d+\. ([^\n]+)\n.*?^Decision:[ \t]*([^\n]*)", text, re.M | re.S)
-    open_items = [title for title, decision in found if not decision.strip() or decision.strip() == "TODO"]
+    sections = dict(re.findall(r"^## (\d+)\. [^\n]*\n(.*?)(?=^## \d+\. |\Z)", text, re.M | re.S))
+    found = []
+    for n, item in enumerate(items, 1):
+        decision = re.search(r"^Decision:[ \t]*([^\n]*)", sections.get(str(n), ""), re.M)
+        found.append((item["title"], decision.group(1).strip() if decision else ""))
+    open_items = [title for title, decision in found if decision in ("", "TODO")]
     if open_items:
         raise UpgradeError("these items still need a decision in decisions.md: " + ", ".join(open_items))
     return found
-
-
-def _skill_md(state):
-    return pathlib.Path(state["skill"]) / "SKILL.md"
 
 
 def start(args):
     """Until the upgrade branch exists, a failure removes the state, so nothing is in progress."""
     try:
         return _start(args)
-    except Exception:
+    except BaseException:           # Ctrl-C too
         if STATE.exists() and not (STATE / "state.json").exists():
             shutil.rmtree(str(STATE))
         raise
@@ -153,7 +152,8 @@ def _start(args):
     edited, removed, added = lock.local_edits(skill / "engine", recorded)
     shutil.copytree(str(skill / "engine"), str(STATE / "before" / "engine"))
     ignored_before = gate.ignored_rules(skill / "engine" / "deck.py", STATE)
-    kept = merge.protected(_skill_md({"skill": str(skill)}).read_text(encoding="utf-8"))
+    skill_md = skill / "SKILL.md"
+    kept = merge.protected(skill_md.read_text(encoding="utf-8"))
     base_branch = git(repo, "symbolic-ref", "--short", "HEAD")
     branch = f"slides-upgrade/v{new}"
     git(repo, "checkout", "-q", "-b", branch)
@@ -170,15 +170,15 @@ def _start(args):
     ours = {p: (repo / p).read_bytes() for p in set(starter_base) | set(starter_new) if (repo / p).is_file()}
     starter = merge.three_way(starter_base, ours, starter_new, repo, "starter", STATE / "starter-new")
 
-    skill_md = _skill_md({"skill": str(skill)})
     if not merge.has_markers(skill_md):
         skill_md.write_text(merge.restore(skill_md.read_text(encoding="utf-8"), kept), encoding="utf-8")
-    steps, flags = migrate(skill / "brands", recorded.get("formatVersion") or 1, new_manifest["formatVersion"])
+    old_format, new_format = recorded.get("formatVersion") or 1, new_manifest["formatVersion"]
+    flags = migrate(skill / "brands", old_format, new_format)
 
     new_lock = dict(recorded, version=new, commit=new_manifest["commit"], archiveSha256=args.archive_sha256,
                     engineTreeHash=new_manifest["engineTreeHash"], starterTreeHash=new_manifest["starterTreeHash"],
-                    formatVersion=new_manifest["formatVersion"], engineFiles=lock.file_hashes(RELEASE / "engine"))
-    (skill / "engine.lock").write_text(json.dumps(new_lock, indent=2) + "\n", encoding="utf-8")
+                    formatVersion=new_format, engineFiles=lock.file_hashes(RELEASE / "engine"))
+    lock.write(skill / "engine.lock", new_lock)
 
     decisions = []
     for item in engine["conflicts"] + starter["conflicts"]:
@@ -191,7 +191,8 @@ def _start(args):
     state = {"skill": str(skill), "repo": str(repo), "plugin": str(plugin), "baseBranch": base_branch,
              "branch": branch, "from": old, "to": new, "protected": kept, "ignoredBefore": ignored_before,
              "localEdits": {"edited": edited, "removed": removed, "added": added},
-             "engine": engine, "starter": starter, "migrations": steps, "decisions": decisions,
+             "engine": engine, "starter": starter, "decisions": decisions,
+             "migrations": list(range(old_format + 1, new_format + 1)),
              "stage": "decisions" if decisions else "gate"}
     save(state)
     if decisions:
@@ -210,14 +211,14 @@ def resume(args):
     if state["stage"] == "merging":
         raise UpgradeError("the merge did not finish. Undo it with `abort` and start again.")
     if state["stage"] == "decisions":
-        resolved = read_decisions()
+        resolved = read_decisions(state["decisions"])
         marked = [item["title"] for item in state["decisions"] if item.get("file") and merge.has_markers(item["file"])]
         if marked:
             raise UpgradeError("these files still hold conflict markers: " + ", ".join(marked))
         state["resolved"] = resolved
         state["stage"] = "gate"
         save(state)
-    if merge.protected(_skill_md(state).read_text(encoding="utf-8")) != state["protected"]:
+    if merge.protected((pathlib.Path(state["skill"]) / "SKILL.md").read_text(encoding="utf-8")) != state["protected"]:
         raise UpgradeError("SKILL.md's name, description or `## Local rules` changed. Upgrade never "
                            "changes them: put them back as they were.")
     return finish(state, draft=args.draft)
@@ -235,17 +236,23 @@ def bump(version, old_engine, new_engine):
 
 
 def _bump_skill(state):
+    """(old, new) version. A `continue` after a failed push or PR must not raise it again."""
     plugin, skill = pathlib.Path(state["plugin"]), pathlib.Path(state["skill"])
-    current = json.loads((plugin / MANIFESTS[0]).read_text(encoding="utf-8"))["version"]
-    raised = bump(current, state["from"], state["to"])
+    if "skillVersions" not in state:
+        current = json.loads((plugin / MANIFESTS[0]).read_text(encoding="utf-8"))["version"]
+        state["skillVersions"] = [current, bump(current, state["from"], state["to"])]
+        save(state)
+    current, raised = state["skillVersions"]
     for manifest in MANIFESTS:
         path = plugin / manifest
         if path.is_file():
             text = path.read_text(encoding="utf-8")
+            if json.loads(text).get("version") != current:
+                continue
             path.write_text(text.replace(f'"version": "{current}"', f'"version": "{raised}"', 1), encoding="utf-8")
     recorded = json.loads((skill / "engine.lock").read_text(encoding="utf-8"))
     recorded.setdefault("starterValues", {})["version"] = raised
-    (skill / "engine.lock").write_text(json.dumps(recorded, indent=2) + "\n", encoding="utf-8")
+    lock.write(skill / "engine.lock", recorded)
     return current, raised
 
 
@@ -307,7 +314,8 @@ def finish(state, draft):
     body = STATE / "pr.md"
     body.write_text(pr_body(state, result, reasons, versions) + "\n", encoding="utf-8")
     git(repo, "add", "-A")
-    git(repo, "commit", "-q", "-m", f"Upgrade the Engine to {state['to']}")
+    if git(repo, "status", "--porcelain"):
+        git(repo, "commit", "-q", "-m", f"Upgrade the Engine to {state['to']}")
     git(repo, "push", "-q", "-u", "origin", state["branch"])
     args = ["pr", "create", "--base", state["baseBranch"], "--head", state["branch"],
             "--title", f"Upgrade the Engine to {state['to']}", "--body-file", str(body)]
@@ -344,6 +352,9 @@ def main(argv=None):
     sub.add_parser("abort").set_defaults(func=abort)
     args = p.parse_args(argv)
     try:
+        # A failed or finished run deletes STATE, which is some other folder when run from a clone.
+        if STATE.name != "slides-upgrade" or RELEASE != STATE / "new" / "release":
+            raise UpgradeError("this script runs only from an unpacked release. Start with `deck.py upgrade`.")
         return args.func(args)
     except (UpgradeError, releases.ReleaseError, ValueError, OSError) as e:
         print(f"error: {e}", file=sys.stderr)

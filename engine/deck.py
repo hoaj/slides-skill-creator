@@ -97,7 +97,7 @@ def cmd_deck_types(args):
 
 def cmd_interview(args):
     from lib import packs, playbook
-    result, _ = playbook.merge(packs.load(args.brand), args.deck_type)
+    result = playbook.merge(packs.load(args.brand), args.deck_type)
     print(json.dumps(result, indent=2, ensure_ascii=False) if args.json else playbook.render(result))
     return 0
 
@@ -164,11 +164,8 @@ def cmd_eval(args):
 
 
 def cmd_upgrade(args):
-    from lib import releases, upgrade
-    try:
-        return upgrade.run(args.to, args.check)
-    except releases.ReleaseError as e:
-        raise DeckError(str(e))
+    from lib import upgrade
+    return upgrade.run(args.to, args.check)
 
 
 def parser():

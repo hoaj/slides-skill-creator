@@ -32,6 +32,8 @@ import tempfile
 
 from . import packs
 from .common import DeckError, ensure_outside_skill
+from .pptx_export import EMU_PER_PT, _launch
+from .pptx_extract import PICTURE
 
 PIXEL_CHANNEL_TOLERANCE = 2             # out of 255
 PIXEL_RATIO_LIMIT = 0.0001              # 0.01% of a slide's pixels
@@ -39,8 +41,6 @@ TEXT_BOX_TOLERANCE_PX = 0.5
 PPTX_POSITION_TOLERANCE_PT = 1.0
 PPTX_SIZE_TOLERANCE_PT = 0.6
 PPTX_COLOUR_TOLERANCE = 8               # out of 255
-EMU_PER_PT = 12700
-PICTURE = 13                            # MSO_SHAPE_TYPE.PICTURE
 INSTALL = "python3 -m pip install playwright python-pptx pymupdf numpy pillow"
 IGNORE = shutil.ignore_patterns("__pycache__", "*.pyc", ".git")
 
@@ -145,7 +145,6 @@ def _tool(deck_py, label, *args):
     if result.returncode != 0:
         detail = (result.stderr or result.stdout).strip().splitlines()
         raise DeckError(f"{label}: `deck.py {args[0]}` failed: {detail[-1] if detail else 'no output'}")
-    return result
 
 
 # --- measuring ----------------------------------------------------------------------------
@@ -155,6 +154,8 @@ def pixel_difference(a, b):
     import numpy as np
     if a.shape != b.shape:
         return 1.0, 255
+    if np.array_equal(a, b):
+        return 0.0, 0
     delta = np.abs(a.astype(np.int16) - b.astype(np.int16))
     largest = int(delta.max()) if delta.size else 0
     differing = int((delta > PIXEL_CHANNEL_TOLERANCE).any(axis=2).sum())
@@ -302,17 +303,21 @@ def render_deck(browser, deck):
     return pngs, boxes, pdf
 
 
+def pdf_page_count(pdf):
+    import fitz
+    with fitz.open(stream=pdf, filetype="pdf") as document:
+        return document.page_count
+
+
 def pdf_pages(pdf):
-    """Each PDF page as an RGB array at the stage's 1920x1080."""
+    """Each PDF page as an RGB array at the stage's 1920x1080, one at a time."""
     import fitz
     import numpy as np
-    out = []
     with fitz.open(stream=pdf, filetype="pdf") as document:
         for page in document:
             zoom = 1920 / page.rect.width
             pix = page.get_pixmap(matrix=fitz.Matrix(zoom, zoom), alpha=False)
-            out.append(np.frombuffer(pix.samples, dtype=np.uint8).reshape(pix.height, pix.width, 3).copy())
-    return out
+            yield np.frombuffer(pix.samples, dtype=np.uint8).reshape(pix.height, pix.width, 3)
 
 
 # --- the report -----------------------------------------------------------------------------
@@ -375,7 +380,6 @@ class Report:
 def compare_decks(old_html, new_html, old_pptx, new_pptx, report):
     """Every check in the tolerance table, as a list of Difference."""
     from playwright.sync_api import sync_playwright
-    from .pptx_export import _launch
 
     with sync_playwright() as pw:
         browser = _launch(pw)
@@ -386,25 +390,26 @@ def compare_decks(old_html, new_html, old_pptx, new_pptx, report):
             browser.close()
 
     out = []
+
+    def pixels(slide, kind, name, a, b):
+        entry = _pixels_entry(slide, kind, a, b)
+        if entry:
+            out.append(entry)
+            report.add(name, slide, a, b)
+
     if len(old_pngs) != len(new_pngs):
         out.append(Difference(0, "HTML slide count", f"{len(old_pngs)} vs {len(new_pngs)}", "same count"))
     for i, (a, b) in enumerate(zip(old_pngs, new_pngs), 1):
-        old_img, new_img = _png_array(a), _png_array(b)
-        entry = _pixels_entry(i, "HTML pixels", old_img, new_img)
-        if entry:
-            out.append(entry)
-            report.add("html", i, old_img, new_img)
+        if a != b:
+            pixels(i, "HTML pixels", "html", _png_array(a), _png_array(b))
     for i, (a, b) in enumerate(zip(old_boxes, new_boxes), 1):
         out += text_box_differences(i, a, b)
 
-    old_pages, new_pages = pdf_pages(old_pdf), pdf_pages(new_pdf)
-    if len(old_pages) != len(new_pages):
-        out.append(Difference(0, "PDF page count", f"{len(old_pages)} vs {len(new_pages)}", "same count"))
-    for i, (a, b) in enumerate(zip(old_pages, new_pages), 1):
-        entry = _pixels_entry(i, "PDF pixels", a, b)
-        if entry:
-            out.append(entry)
-            report.add("pdf", i, a, b)
+    old_count, new_count = pdf_page_count(old_pdf), pdf_page_count(new_pdf)
+    if old_count != new_count:
+        out.append(Difference(0, "PDF page count", f"{old_count} vs {new_count}", "same count"))
+    for i, (a, b) in enumerate(zip(pdf_pages(old_pdf), pdf_pages(new_pdf)), 1):
+        pixels(i, "PDF pixels", "pdf", a, b)
 
     old_slides, new_slides = read_pptx(old_pptx), read_pptx(new_pptx)
     if len(old_slides) != len(new_slides):
@@ -413,11 +418,7 @@ def compare_decks(old_html, new_html, old_pptx, new_pptx, report):
         out += pptx_differences(i, a["boxes"], b["boxes"])
         if a["picture"] and b["picture"]:
             if a["picture"] != b["picture"]:
-                old_img, new_img = _png_array(a["picture"]), _png_array(b["picture"])
-                entry = _pixels_entry(i, "PowerPoint background", old_img, new_img)
-                if entry:
-                    out.append(entry)
-                    report.add("pptx", i, old_img, new_img)
+                pixels(i, "PowerPoint background", "pptx", _png_array(a["picture"]), _png_array(b["picture"]))
         elif a["picture"] or b["picture"]:
             out.append(Difference(i, "PowerPoint background", "image present in only one export", "same"))
     return out, len(old_pngs)
@@ -438,14 +439,15 @@ def run(args):
 
         template = work / "out" / "sample.template.html"
         _tool(old_py, "old Engine", "sample", "--brand", args.brand, str(template), "--template-only")
-        decks = {}
-        for label, deck_py in (("old", old_py), ("new", new_py)):
-            html = work / "out" / f"{label}.html"
-            pptx = work / "out" / f"{label}.pptx"
-            _tool(deck_py, f"{label} Engine", "build", "--brand", args.brand, str(template), str(html))
-            _tool(deck_py, f"{label} Engine", "export-pptx", str(html), str(pptx), "--scale", "1")
-            decks[label] = (html, pptx)
-        found, slides = compare_decks(decks["old"][0], decks["new"][0], decks["old"][1], decks["new"][1], report)
+        engines = (("old", old_py), ("new", new_py))
+        html = {label: work / "out" / f"{label}.html" for label, _ in engines}
+        pptx = {label: work / "out" / f"{label}.pptx" for label, _ in engines}
+        # Both builds first: an Engine that cannot build must not wait for the slow exports.
+        for label, deck_py in engines:
+            _tool(deck_py, f"{label} Engine", "build", "--brand", args.brand, str(template), str(html[label]))
+        for label, deck_py in engines:
+            _tool(deck_py, f"{label} Engine", "export-pptx", str(html[label]), str(pptx[label]), "--scale", "1")
+        found, slides = compare_decks(html["old"], html["new"], pptx["old"], pptx["new"], report)
 
     same = not found
     result = (f"{args.brand}: no difference across {slides} slides" if same else

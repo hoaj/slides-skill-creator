@@ -3,6 +3,7 @@
     FAKE_GH_RELEASES  <dir>/<tag>/assets/*, <dir>/<tag>/notes.md, <dir>/<tag>/prerelease
     FAKE_GH_LOG       every call, one JSON list per line, and the PR body in <log>.body
     FAKE_GH_FAIL      a command such as "release verify-asset" that fails
+    FAKE_GH_INTERRUPT a command such as "release download v0.1.0" during which the user presses Ctrl-C
     FAKE_GH_VERSION   the version `gh --version` prints (default 2.90.0)
 
 An asset passes `verify-asset` and `attestation verify` only when its bytes are the published ones.
@@ -11,6 +12,7 @@ import json
 import os
 import pathlib
 import shutil
+import signal
 import sys
 
 SIGNER = "hoaj/slides-skill-creator/.github/workflows/release.yml"
@@ -31,6 +33,10 @@ def main(args):
     command = " ".join(args[:2])
     if command == os.environ.get("FAKE_GH_FAIL"):
         print(f"fake failure of gh {command}", file=sys.stderr)
+        return 1
+    if " ".join(args[:3]) == os.environ.get("FAKE_GH_INTERRUPT"):
+        signal.signal(signal.SIGINT, signal.SIG_IGN)
+        os.killpg(0, signal.SIGINT)     # the terminal sends it to the whole group
         return 1
     published = [p.read_bytes() for tag in releases.iterdir() for p in (tag / "assets").iterdir()]
     if command == "release list":

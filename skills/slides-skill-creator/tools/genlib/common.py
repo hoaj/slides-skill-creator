@@ -23,8 +23,9 @@ for path in (str(ENGINE), str(STARTER)):
     if path not in sys.path:
         sys.path.insert(0, path)
 
+from lib.packs import HIDDEN_PACK  # noqa: E402,F401
+
 SLUG = r"[a-z0-9]+(?:-[a-z0-9]+)*"
-HIDDEN_PACK = "plain"
 
 
 class GenError(Exception):

@@ -1,9 +1,8 @@
 import json
-import shutil
 import sys
 import unittest
 
-from tests.helpers import ENGINE, Workspace
+from tests.helpers import ENGINE, WorkspaceCase
 
 sys.path.insert(0, str(ENGINE))
 
@@ -27,21 +26,12 @@ layouts: [kpi, chart]
 """
 
 
-class PlaybookCase(unittest.TestCase):
-    @classmethod
-    def setUpClass(cls):
-        cls.ws = Workspace()
-
-    @classmethod
-    def tearDownClass(cls):
-        cls.ws.close()
-
+class PlaybookCase(WorkspaceCase):
     def setUp(self):
         self.pack = self.ws.add_pack("played")
 
     def tearDown(self):
-        for pack in (self.ws.skill / "brands").iterdir():
-            shutil.rmtree(str(pack))
+        self.ws.clear_brands()
 
     def brand_rules(self, text):
         self.ws.write(self.pack / "playbook" / "interview.md", text)

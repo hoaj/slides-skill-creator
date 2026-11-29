@@ -31,7 +31,10 @@ def brands(skill):
 
 def ignored_rules(deck_py, cwd):
     """The Playbook and Deck type rules that `deck.py check` reports as ignored."""
-    output = _run([sys.executable, deck_py, "check"], cwd).stdout
+    return _ignored(_run([sys.executable, deck_py, "check"], cwd).stdout)
+
+
+def _ignored(output):
     return sorted({line.strip()[len("warning: "):] for line in output.splitlines()
                    if line.strip().startswith("warning: ") and "ignored" in line})
 
@@ -45,6 +48,7 @@ def run(skill, plugin, before_engine, out):
 
     # Upgrade never changes SKILL.md's description, so its trigger is the maintainer's to check.
     result = _run([sys.executable, deck_py, "check", "--packs"], out)
+    ignored = _ignored(result.stdout)
     errors = [l.strip() for l in result.stdout.splitlines() if l.strip().startswith("error: ")]
     checks.append({"name": "deck.py check", "status": "pass" if result.returncode == 0 else "fail",
                    "detail": "; ".join(errors) or _last(result)})
@@ -62,4 +66,4 @@ def run(skill, plugin, before_engine, out):
         result = _run([sys.executable, "-m", "unittest", "discover", "-s", "tests", "-t", "."], plugin)
         checks.append({"name": "The skill's tests", "status": "pass" if result.returncode == 0 else "fail",
                        "detail": _last(result)})
-    return {"checks": checks, "ignored": ignored_rules(deck_py, out)}
+    return {"checks": checks, "ignored": ignored}

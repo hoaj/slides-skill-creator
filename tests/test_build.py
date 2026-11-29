@@ -1,8 +1,14 @@
 import json
+import pathlib
 import re
+import sys
+import types
 import unittest
+from unittest import mock
 
-from tests.helpers import TEMPLATE, Workspace
+from tests.helpers import ENGINE, TEMPLATE, WorkspaceCase
+
+sys.path.insert(0, str(ENGINE))
 
 
 def deep_del(manifest, dotted):
@@ -12,15 +18,11 @@ def deep_del(manifest, dotted):
     del manifest[keys[-1]]
 
 
-class BuildPlainTest(unittest.TestCase):
+class BuildPlainTest(WorkspaceCase):
     @classmethod
     def setUpClass(cls):
-        cls.ws = Workspace()
+        super().setUpClass()
         cls.result = cls.ws.build("plain")
-
-    @classmethod
-    def tearDownClass(cls):
-        cls.ws.close()
 
     def test_builds_on_the_standard_library(self):
         self.assertEqual(self.result.returncode, 0, self.result.stderr)
@@ -60,15 +62,7 @@ class BuildPlainTest(unittest.TestCase):
         self.assertNotIn("window.DeckIcons =", self.ws.built())
 
 
-class PackErrorTest(unittest.TestCase):
-    @classmethod
-    def setUpClass(cls):
-        cls.ws = Workspace()
-
-    @classmethod
-    def tearDownClass(cls):
-        cls.ws.close()
-
+class PackErrorTest(WorkspaceCase):
     def assert_stops(self, slug, *expected):
         result = self.ws.build(slug, out=f"{slug}.html")
         self.assertEqual(result.returncode, 1, result.stdout)
@@ -166,15 +160,11 @@ class PackErrorTest(unittest.TestCase):
         self.assert_stops("badjson", "brands/badjson/brand.json", "JSON")
 
 
-class TemplateErrorTest(unittest.TestCase):
+class TemplateErrorTest(WorkspaceCase):
     @classmethod
     def setUpClass(cls):
-        cls.ws = Workspace()
+        super().setUpClass()
         cls.text = TEMPLATE.read_text(encoding="utf-8")
-
-    @classmethod
-    def tearDownClass(cls):
-        cls.ws.close()
 
     def build_with(self, text, name):
         path = self.ws.project / f"{name}.template.html"
@@ -211,15 +201,7 @@ class TemplateErrorTest(unittest.TestCase):
         self.assertEqual(self.ws.build("markerish", out="markerish.html").returncode, 0)
 
 
-class PackFeaturesTest(unittest.TestCase):
-    @classmethod
-    def setUpClass(cls):
-        cls.ws = Workspace()
-
-    @classmethod
-    def tearDownClass(cls):
-        cls.ws.close()
-
+class PackFeaturesTest(WorkspaceCase):
     def test_classification_labels_and_default_come_from_the_pack(self):
         self.ws.add_pack("labels", lambda m: m.update(classifications=["ALPHA", "BETA", "none"],
                                                       defaultClassification="BETA"))
@@ -271,6 +253,44 @@ class PackFeaturesTest(unittest.TestCase):
         result = self.ws.build("plain", template=path, out="terms.html")
         self.assertEqual(result.returncode, 0)
         self.assertIn("key terms:", result.stderr)
+
+
+class FontFactsTest(unittest.TestCase):
+    """pptx_font_facts on made-up faces, so it needs no fonttools."""
+
+    def facts(self, *names):
+        from lib import build
+
+        class Face(dict):
+            def getBestCmap(self):
+                return {0xE6: "ae"}
+
+        def face(path):
+            family, sub, style = names[int(path.stem)]
+            return Face({"name": types.SimpleNamespace(getDebugName={1: family, 2: sub}.get),
+                         "OS/2": types.SimpleNamespace(usWeightClass=400 + 100 * int(path.stem)),
+                         "hhea": types.SimpleNamespace(ascender=900, descender=-300),
+                         "head": types.SimpleNamespace(unitsPerEm=1000, macStyle=style)})
+
+        pack = types.SimpleNamespace(font_files=lambda: [pathlib.Path(f"{i}.woff2") for i in range(len(names))])
+        ttlib = types.SimpleNamespace(TTFont=face)
+        with mock.patch.dict(sys.modules, {"fontTools": types.ModuleType("fontTools"), "fontTools.ttLib": ttlib}):
+            return build.pptx_font_facts(pack, "\u00e6\u2192")
+
+    def test_a_face_without_a_subfamily_name_gets_its_style_from_the_head_table(self):
+        fonts, natural, missing = self.facts(("Acme Sans", None, 0), ("Acme Sans", None, 1),
+                                             ("Acme Sans", None, 2), ("Acme Sans", "Medium Italic", 2))
+        self.assertEqual(fonts, {"400": {"name": "Acme Sans", "bold": False},
+                                 "500": {"name": "Acme Sans", "bold": True}})
+        self.assertEqual((natural, missing), (1.2, [0x2192]))
+
+    def test_a_face_without_a_family_name_is_not_mapped(self):
+        self.assertEqual(self.facts((None, None, 0)), ({}, 1.2, [0x2192]))
+
+    def test_weights_keep_their_own_names(self):
+        self.assertEqual(self.facts(("Acme Sans", "Regular", 0), ("Acme Sans", "Medium", 0))[0],
+                         {"400": {"name": "Acme Sans", "bold": False},
+                          "500": {"name": "Acme Sans Medium", "bold": False}})
 
 
 if __name__ == "__main__":

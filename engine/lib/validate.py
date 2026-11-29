@@ -11,7 +11,7 @@ import pathlib
 import re
 
 from . import csstokens, layouts, playbook
-from .common import RUNTIME, display
+from .common import RUNTIME, Problem, display
 
 FORMAT_VERSION = 1
 UPGRADE_COMMAND = "python3 <skill>/engine/deck.py upgrade"
@@ -23,18 +23,8 @@ CONTRAST_PAIRS = ("body", "muted", "on-accent")
 CONTRAST_MINIMUM = 4.5
 CSS_VAR_USE = re.compile(r"var\(\s*(--[\w-]+)\s*\)")
 CSS_VAR_DECLARED = re.compile(r"(?:^|[;{\s])(--[\w-]+)\s*:")
+REGENERATE = "Regenerate the guard data from tokens.css with the Generator's brand tools."
 GUIDE = "See the Brand pack format in engine/docs/brand-pack.md."
-
-
-class Problem:
-    """One thing wrong with a pack, with where it is and how to fix it."""
-
-    def __init__(self, file, where, problem, fix):
-        self.file, self.where, self.problem, self.fix = file, where, problem, fix
-
-    def __str__(self):
-        where = f" {self.where}" if self.where else ""
-        return f"{self.file}:{where} {self.problem} Fix: {self.fix}"
 
 
 class Report:
@@ -77,10 +67,8 @@ def validate(pack):
     for file, where, problem, fix in layouts.problems(pack, themes):
         report.error(file, where, problem, fix)
     found = playbook.check(pack)
-    for file, where, problem, fix in found.errors:
-        report.error(file, where, problem, fix)
-    for file, where, problem, fix in found.warnings:
-        report.warn(file, where, problem, fix)
+    report.errors += found.errors
+    report.warnings += found.warnings
     _add_warnings(pack, report)
     return report
 
@@ -230,41 +218,40 @@ def _names_colour(palette, name):
 
 
 def _check_guard(guard, themes, err):
-    regen = "Regenerate the guard data from tokens.css with the Generator's brand tools."
     if not isinstance(guard, dict):
-        err("guard", "is missing or not an object.", regen)
+        err("guard", "is missing or not an object.", REGENERATE)
         return
     palette = guard.get("palette")
     if not (isinstance(palette, dict) and palette):
-        err("guard.palette", "is missing or empty.", regen)
+        err("guard.palette", "is missing or empty.", REGENERATE)
         palette = {}
     for colour, rgb in palette.items():
         if not (isinstance(rgb, list) and len(rgb) == 3 and all(
                 isinstance(c, int) and not isinstance(c, bool) and 0 <= c <= 255 for c in rgb)):
-            err(f"guard.palette.{colour}", "must be three integers from 0 to 255.", regen)
+            err(f"guard.palette.{colour}", "must be three integers from 0 to 255.", REGENERATE)
     for key in GUARD_LISTS:
         names = guard.get(key)
         if not isinstance(names, list):
-            err(f"guard.{key}", "is missing or not a list.", regen)
+            err(f"guard.{key}", "is missing or not a list.", REGENERATE)
             continue
         for n in names:
             if palette and not _names_colour(palette, n):
-                err(f"guard.{key}", f"names '{n}', which is not in guard.palette.", regen)
+                err(f"guard.{key}", f"names '{n}', which is not in guard.palette.", REGENERATE)
     for key in GUARD_NAMES:
         if key not in guard:
-            err(f"guard.{key}", "is missing.", regen)
+            err(f"guard.{key}", "is missing.", REGENERATE)
         elif palette and not _names_colour(palette, guard[key]):
-            err(f"guard.{key}", f"names '{guard[key]}', which is not in guard.palette.", regen)
+            err(f"guard.{key}", f"names '{guard[key]}', which is not in guard.palette.", REGENERATE)
     for key in GUARD_MAPS:
         mapping = guard.get(key)
         if not isinstance(mapping, dict):
-            err(f"guard.{key}", "is missing or not an object.", regen)
+            err(f"guard.{key}", "is missing or not an object.", REGENERATE)
             continue
         for theme in themes:
             if theme not in mapping:
-                err(f"guard.{key}.{theme}", "is missing.", regen)
+                err(f"guard.{key}.{theme}", "is missing.", REGENERATE)
             elif palette and not _names_colour(palette, mapping[theme]):
-                err(f"guard.{key}.{theme}", f"names '{mapping[theme]}', which is not in guard.palette.", regen)
+                err(f"guard.{key}.{theme}", f"names '{mapping[theme]}', which is not in guard.palette.", REGENERATE)
 
 
 def _check_exceptions(m, themes, err):
@@ -322,10 +309,11 @@ def _check_files(pack, report):
                      "Add the gradient, or set bloom to false.")
 
 
-def _pack_css(pack):
-    text = pack.path("tokens.css").read_text(encoding="utf-8")
-    gradients = pack.optional("assets", "gradients.css")
-    return text + "\n" + (gradients.read_text(encoding="utf-8") if gradients else "")
+def pack_css(root):
+    """The CSS a pack's theme colours are read from."""
+    text = (root / "tokens.css").read_text(encoding="utf-8")
+    gradients = root / "assets" / "gradients.css"
+    return text + "\n" + (gradients.read_text(encoding="utf-8") if gradients.is_file() else "")
 
 
 def _check_tokens(pack, report):
@@ -335,27 +323,25 @@ def _check_tokens(pack, report):
     for token in required_tokens():
         if token not in declared:
             report.error(name, f"token '{token}'", "is missing.", f"Declare {token} in tokens.css.")
-    theme_css = csstokens.strip_comments(_pack_css(pack))
-    for theme in pack.manifest["themes"]:
-        if isinstance(theme, dict) and isinstance(theme.get("value"), str) and \
-                f'[data-theme="{theme["value"]}"]' not in theme_css:
-            report.error(name, f"theme '{theme['value']}'",
-                         f'has no [data-theme="{theme["value"]}"] rule.',
+    theme_css = csstokens.strip_comments(pack_css(pack.root))
+    for theme in (t["value"] for t in pack.manifest["themes"]):
+        if f'[data-theme="{theme}"]' not in theme_css:
+            report.error(name, f"theme '{theme}'",
+                         f'has no [data-theme="{theme}"] rule.',
                          "Add the theme's rule to tokens.css or assets/gradients.css.")
 
 
 def _check_contrast(pack, report):
-    m, css = pack.manifest, _pack_css(pack)
+    m, css = pack.manifest, pack_css(pack.root)
     guard = m["guard"]
     palette = {k: tuple(v) for k, v in guard["palette"].items()}
     name, tokens_name = display(pack.path("brand.json")), display(pack.path("tokens.css"))
-    regen = "Regenerate the guard data from tokens.css with the Generator's brand tools."
 
     written = csstokens.colours_in(css)
     for colour, rgb in palette.items():
         if rgb not in written:
             report.error(name, f"field 'guard.palette.{colour}'",
-                         f"is {csstokens.to_hex(rgb)}, which tokens.css does not define.", regen)
+                         f"is {csstokens.to_hex(rgb)}, which tokens.css does not define.", REGENERATE)
 
     exceptions = m.get("contrastExceptions")
     excepted = {(e.get("theme"), e.get("pair")) for e in exceptions
@@ -369,9 +355,9 @@ def _check_contrast(pack, report):
         if declared_bg and declared_bg[3] == 1.0 and declared_bg[:3] != base:
             report.error(name, f"field 'guard.themeBg.{theme}'",
                          f"is {csstokens.to_hex(base)}, but --bg in tokens.css is "
-                         f"{csstokens.to_hex(declared_bg)}.", regen)
+                         f"{csstokens.to_hex(declared_bg)}.", REGENERATE)
         colours = {}
-        for token in ("--text", "--muted", "--accent", "--on-accent"):
+        for token in csstokens.CONTRAST_TOKENS:
             colour = csstokens.parse_colour(csstokens.resolve(tokens, token))
             if colour is None:
                 report.error(tokens_name, f"theme '{theme}'",
@@ -384,12 +370,8 @@ def _check_contrast(pack, report):
         if text[3] == 1.0 and text[:3] != palette[guard["themeText"][theme]]:
             report.error(name, f"field 'guard.themeText.{theme}'",
                          f"is {csstokens.to_hex(palette[guard['themeText'][theme]])}, but --text "
-                         f"in tokens.css is {csstokens.to_hex(text)}.", regen)
-        accent = csstokens.over(colours["--accent"], base)
-        pairs = {"body": (csstokens.over(text, base), base),
-                 "muted": (csstokens.over(colours["--muted"], base), base),
-                 "on-accent": (csstokens.over(colours["--on-accent"], accent), accent)}
-        for pair, (fg, bg) in pairs.items():
+                         f"in tokens.css is {csstokens.to_hex(text)}.", REGENERATE)
+        for pair, (fg, bg) in csstokens.contrast_pairs(colours, base).items():
             ratio = csstokens.contrast(fg, bg)
             if ratio >= CONTRAST_MINIMUM:
                 continue

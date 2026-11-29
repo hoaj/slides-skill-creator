@@ -14,6 +14,8 @@ RGB = re.compile(r"^rgba?\((.*)\)$", re.S)
 ANY_COLOUR = re.compile(r"#[0-9a-fA-F]{3,8}\b|rgba?\([^)]*\)")
 NOT = re.compile(r":not\([^)]*\)")
 NAMED = {"white": (255, 255, 255, 1.0), "black": (0, 0, 0, 1.0), "transparent": (0, 0, 0, 0.0)}
+# The tokens a theme's contrast is measured from.
+CONTRAST_TOKENS = ("--text", "--muted", "--accent", "--on-accent")
 
 
 def strip_comments(text):
@@ -179,7 +181,7 @@ def colours_in(css):
 
 def over(top, bottom):
     """A colour with alpha, composited over an opaque (r, g, b)."""
-    a = top[3] if len(top) > 3 else 1.0
+    a = top[3]
     return tuple(top[k] * a + bottom[k] * (1 - a) for k in range(3))
 
 
@@ -196,6 +198,14 @@ def contrast(a, b):
     """The WCAG contrast ratio of two opaque colours."""
     la, lb = luminance(a), luminance(b)
     return (max(la, lb) + 0.05) / (min(la, lb) + 0.05)
+
+
+def contrast_pairs(colours, base):
+    """{pair: (foreground, background)}, opaque, from a theme's CONTRAST_TOKENS on its base colour."""
+    accent = over(colours["--accent"], base)
+    return {"body": (over(colours["--text"], base), base),
+            "muted": (over(colours["--muted"], base), base),
+            "on-accent": (over(colours["--on-accent"], accent), accent)}
 
 
 def to_hex(rgb):

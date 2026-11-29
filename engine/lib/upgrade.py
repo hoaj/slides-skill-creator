@@ -32,7 +32,7 @@ def state_dir():
     return pathlib.Path(result.stdout.strip()) / "slides-upgrade"
 
 
-def target_version(current, to):
+def target_version(to):
     found = releases.list_versions()
     if to:
         releases.parse(to)
@@ -54,8 +54,9 @@ def run(to=None, check_only=False):
         raise DeckError(str(e))
     current = recorded.get("version") or ""
     state = state_dir()
+    script = state / "new" / "release" / "upgrade" / "upgrade.py"
     releases.check_gh()
-    target = target_version(current, to)
+    target = target_version(to)
     newer = releases.parse(target) > releases.parse(current)
 
     if check_only:
@@ -69,7 +70,6 @@ def run(to=None, check_only=False):
         raise DeckError(f"{target} is older than this skill's Engine {current}. "
                         "Upgrade never downgrades: revert the upgrade's PR instead.")
     if state.exists():
-        script = state / "new" / "release" / "upgrade" / "upgrade.py"
         raise DeckError(f"an upgrade is already in progress. Finish it with `python3 {script} continue` "
                         f"or undo it with `python3 {script} abort`.")
     if _git("symbolic-ref", "-q", "HEAD").returncode:
@@ -80,9 +80,9 @@ def run(to=None, check_only=False):
     state.mkdir(parents=True)
     try:
         _, archive_sha = releases.fetch(target, state / "new")
-    except Exception:
-        shutil.rmtree(str(state), ignore_errors=True)
+        return subprocess.call([sys.executable, str(script), "start", "--skill", str(SKILL),
+                                "--to", target, "--archive-sha256", archive_sha])
+    except BaseException:           # Ctrl-C too. With a state.json, `continue` and `abort` work.
+        if not (state / "state.json").exists():
+            shutil.rmtree(str(state), ignore_errors=True)
         raise
-    script = state / "new" / "release" / "upgrade" / "upgrade.py"
-    return subprocess.call([sys.executable, str(script), "start", "--skill", str(SKILL),
-                            "--to", target, "--archive-sha256", archive_sha])

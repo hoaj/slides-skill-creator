@@ -5,23 +5,22 @@
 """
 import json
 import pathlib
+import re
 import shutil
 
 from . import pack as packs
 from .common import HIDDEN_PACK, GenError, read_json, write_json, write_text
+
+# genlib.common puts the Engine and the Starter renderer on sys.path.
+import render
+from lib import lock
 
 MARKETPLACES = (".claude-plugin/marketplace.json", ".cursor-plugin/marketplace.json",
                 ".github/plugin/marketplace.json")
 MANIFESTS = (".claude-plugin/plugin.json", ".cursor-plugin/plugin.json", ".github/plugin/plugin.json")
 
 
-def _render():
-    import render
-    return render
-
-
 def _values(skill, description, repo, author, layout):
-    render = _render()
     try:
         return render.normalise({"skill": skill, "description": description, "repo": repo,
                                  "author": author, "layout": layout})
@@ -30,7 +29,6 @@ def _values(skill, description, repo, author, layout):
 
 
 def _create(values, out, brand):
-    render = _render()
     try:
         return render.create(values, out, [brand])
     except render.StarterError as e:
@@ -139,7 +137,7 @@ def add_brand(skill_dir, brand):
     if target.exists():
         raise GenError(f"the skill already has a Brand pack named {brand.name!r}; use edit-brand, "
                        "or choose another slug")
-    shutil.copytree(brand, target, ignore=shutil.ignore_patterns("__pycache__", "*.pyc", ".DS_Store"))
+    shutil.copytree(brand, target, ignore=lock.COPY_IGNORE)
     return {"skillDir": str(skill.dir), "added": brand.name, "brands": skill.brands(),
             "description": skill.values.get("description"),
             "next": [f"propose a new description naming every brand, then: python3 <gen>/tools/gen.py "
@@ -149,10 +147,9 @@ def add_brand(skill_dir, brand):
 
 def bump(skill_dir, part):
     """Raise the version in the three plugin manifests and in engine.lock's Starter values."""
-    import re
     skill = Skill(skill_dir)
-    manifests = [skill.plugin / m for m in MANIFESTS]
-    versions = {str(m): read_json(m).get("version") for m in manifests if m.is_file()}
+    manifests = [m for m in (skill.plugin / m for m in MANIFESTS) if m.is_file()]
+    versions = {str(m): read_json(m).get("version") for m in manifests}
     if len(set(versions.values())) != 1:
         raise GenError("the manifests disagree on the version; make them equal first", versions=versions)
     old = next(iter(versions.values()))
@@ -162,13 +159,12 @@ def bump(skill_dir, part):
     new = {"major": f"{major + 1}.0.0", "minor": f"{major}.{minor + 1}.0",
            "patch": f"{major}.{minor}.{patch + 1}"}[part]
     for path in manifests:
-        if path.is_file():
-            text = path.read_text(encoding="utf-8")
-            write_text(path, text.replace(f'"version": "{old}"', f'"version": "{new}"', 1))
+        text = path.read_text(encoding="utf-8")
+        write_text(path, text.replace(f'"version": "{old}"', f'"version": "{new}"', 1))
     skill.lock["starterValues"]["version"] = new
-    write_text(skill.dir / "engine.lock", json.dumps(skill.lock, indent=2) + "\n")
+    lock.write(skill.dir / "engine.lock", skill.lock)
     return {"skillDir": str(skill.dir), "from": old, "to": new,
-            "changed": [str(p) for p in manifests if p.is_file()] + [str(skill.dir / "engine.lock")]}
+            "changed": [str(p) for p in manifests] + [str(skill.dir / "engine.lock")]}
 
 
 def describe(skill_dir, description):
@@ -221,8 +217,7 @@ def describe(skill_dir, description):
         write_json(path, data)
         changed.append(str(path))
     skill.lock["starterValues"]["description"] = values["description"]
-    # The same form starter/render.py writes, so the file differs only in the description.
-    write_text(skill.dir / "engine.lock", json.dumps(skill.lock, indent=2) + "\n")
+    lock.write(skill.dir / "engine.lock", skill.lock)
     changed.append(str(skill.dir / "engine.lock"))
     result = {"skillDir": str(skill.dir), "changed": changed, "unchanged": unchanged}
     if unchanged:

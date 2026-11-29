@@ -1,27 +1,18 @@
-import json
+import ast
 import os
 import re
+import subprocess
 import sys
 import unittest
 
-from tests.helpers import ENGINE, TEMPLATE, Workspace
+from tests.helpers import ENGINE, TEMPLATE, WorkspaceCase
 
 sys.path.insert(0, str(ENGINE))
 
 
-class CliTest(unittest.TestCase):
-    @classmethod
-    def setUpClass(cls):
-        cls.ws = Workspace()
-
-    @classmethod
-    def tearDownClass(cls):
-        cls.ws.close()
-
+class CliTest(WorkspaceCase):
     def tearDown(self):
-        for pack in (self.ws.skill / "brands").iterdir():
-            import shutil
-            shutil.rmtree(str(pack))
+        self.ws.clear_brands()
 
     def test_brands_lists_packs_and_hides_plain(self):
         self.ws.add_pack("northwind", lambda m: m.update(aliases=["north wind"]))
@@ -76,7 +67,6 @@ class CliTest(unittest.TestCase):
                 f"sys.path.insert(0, {str(self.ws.engine)!r}); "
                 "from deck import main; "
                 f"sys.exit(main(['extract-pptx', {str(source)!r}, {str(self.ws.skill / 'x')!r}]))")
-        import subprocess
         result = subprocess.run([sys.executable, "-I", "-S", "-c", code], capture_output=True, text=True)
         self.assertEqual(result.returncode, 1)
         self.assertIn("skill folder", result.stderr)
@@ -113,6 +103,14 @@ class CliTest(unittest.TestCase):
         self.assertEqual(result.returncode, 1)
         self.assertIn("themes", result.stdout)
 
+    def test_doctor_runs_when_the_build_code_is_broken(self):
+        build = self.ws.engine / "lib" / "build.py"
+        text = build.read_text(encoding="utf-8")
+        self.addCleanup(build.write_text, text, encoding="utf-8")
+        build.write_text("<<<<<<< ours\n" + text, encoding="utf-8")
+        result = self.ws.stdlib("doctor")
+        self.assertEqual(result.returncode, 0, result.stderr)
+
     def test_doctor_report_is_redacted(self):
         self.ws.add_pack("northwind")
         result = self.ws.stdlib("doctor", "--report")
@@ -132,7 +130,6 @@ class CliTest(unittest.TestCase):
 
 class StandardLibraryTest(unittest.TestCase):
     def test_engine_python_parses_as_3_8(self):
-        import ast
         for path in sorted(ENGINE.rglob("*.py")):
             ast.parse(path.read_text(encoding="utf-8"), filename=str(path), feature_version=(3, 8))
 
@@ -143,7 +140,6 @@ class StandardLibraryTest(unittest.TestCase):
             self.assertIsNone(newer.search(path.read_text(encoding="utf-8")), path.name)
 
     def test_only_optional_imports_are_third_party_and_they_are_lazy(self):
-        import ast
         third_party = {"pptx", "playwright", "fontTools", "brotli"}
         for path in sorted(ENGINE.rglob("*.py")):
             tree = ast.parse(path.read_text(encoding="utf-8"))

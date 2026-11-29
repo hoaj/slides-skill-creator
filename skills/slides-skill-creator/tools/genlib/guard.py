@@ -10,18 +10,13 @@ import pathlib
 
 from .common import GenError, read_json, write_json
 
+from lib import csstokens, validate  # genlib.common puts the Engine on sys.path
+
 SKIP_PREFIXES = ("--series-", "--on-series", "--ui-")
 NEUTRAL_CHROMA = 80  # max(r, g, b) - min(r, g, b) below this reads as a neutral
 
 
-def _css(pack):
-    text = (pack / "tokens.css").read_text(encoding="utf-8")
-    gradients = pack / "assets" / "gradients.css"
-    return text + "\n" + (gradients.read_text(encoding="utf-8") if gradients.is_file() else "")
-
-
 def _palette(css, slug):
-    from lib import csstokens
     palette = {}
     for head, body, media in csstokens.rules(css):
         if media is not None or ":root" not in [s.strip() for s in head.split(",")]:
@@ -52,7 +47,6 @@ def _chroma(rgb):
 
 
 def build(pack_dir, bases=(), neutral=(), vivid=()):
-    from lib import csstokens
     pack = pathlib.Path(pack_dir).resolve()
     manifest = read_json(pack / "brand.json")
     if not (pack / "tokens.css").is_file():
@@ -60,7 +54,7 @@ def build(pack_dir, bases=(), neutral=(), vivid=()):
     themes = [t["value"] for t in manifest.get("themes", []) if isinstance(t, dict) and t.get("value")]
     if not themes:
         raise GenError("brand.json lists no themes; add them before writing the guard data")
-    css = _css(pack)
+    css = validate.pack_css(pack)
     slug = manifest.get("slug", pack.name)
     palette = _palette(css, slug)
     if not palette:
@@ -147,20 +141,16 @@ def build(pack_dir, bases=(), neutral=(), vivid=()):
 
 def contrast_table(css, manifest):
     """{theme: {pair: ratio}} on each theme's base colour, as the validator measures it."""
-    from lib import csstokens
     guard = manifest["guard"]
     table = {}
     for theme in guard["themeBg"]:
         tokens = csstokens.theme_tokens(css, theme)
         base = tuple(guard["palette"][guard["themeBg"][theme]])
         colours = {t: csstokens.parse_colour(csstokens.resolve(tokens, t))
-                   for t in ("--text", "--muted", "--accent", "--on-accent")}
+                   for t in csstokens.CONTRAST_TOKENS}
         if None in colours.values():
             table[theme] = {"error": "a contrast token is not a plain colour"}
             continue
-        accent = csstokens.over(colours["--accent"], base)
-        pairs = {"body": (csstokens.over(colours["--text"], base), base),
-                 "muted": (csstokens.over(colours["--muted"], base), base),
-                 "on-accent": (csstokens.over(colours["--on-accent"], accent), accent)}
+        pairs = csstokens.contrast_pairs(colours, base)
         table[theme] = {pair: round(csstokens.contrast(fg, bg), 2) for pair, (fg, bg) in pairs.items()}
     return table

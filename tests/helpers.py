@@ -5,6 +5,7 @@ import shutil
 import subprocess
 import sys
 import tempfile
+import unittest
 
 REPO = pathlib.Path(__file__).resolve().parent.parent
 ENGINE = REPO / "engine"
@@ -46,10 +47,14 @@ class Workspace:
         manifest = json.loads((pack / "brand.json").read_text(encoding="utf-8"))
         manifest["slug"] = slug
         manifest["name"] = slug.title()
-        if edit:
-            edit(manifest)
         (pack / "brand.json").write_text(json.dumps(manifest), encoding="utf-8")
+        if edit:
+            self.edit_manifest(pack, edit)
         return pack
+
+    def clear_brands(self):
+        for pack in (self.skill / "brands").iterdir():
+            shutil.rmtree(str(pack))
 
     def add_acme(self):
         """Copy the example Brand pack into this skill."""
@@ -90,3 +95,31 @@ class Workspace:
         start = html.index("window.DeckBrand = ") + len("window.DeckBrand = ")
         end = html.index(";\n", start)
         return json.loads(html[start:end])
+
+
+class WorkspaceCase(unittest.TestCase):
+    """Tests that share one Workspace per class."""
+
+    @classmethod
+    def setUpClass(cls):
+        cls.ws = Workspace()
+        cls.addClassCleanup(cls.ws.close)
+
+
+class BrowserCase(WorkspaceCase):
+    """A WorkspaceCase with one Chrome, found the way the Engine's own export finds it."""
+
+    @classmethod
+    def setUpClass(cls):
+        super().setUpClass()
+        from playwright.sync_api import sync_playwright
+        sys.path.insert(0, str(ENGINE))
+        from lib.common import DeckError
+        from lib.pptx_export import _launch
+        cls.pw = sync_playwright().start()
+        cls.addClassCleanup(cls.pw.stop)
+        try:
+            cls.browser = _launch(cls.pw)
+        except DeckError as e:
+            raise unittest.SkipTest(str(e))
+        cls.addClassCleanup(cls.browser.close)
