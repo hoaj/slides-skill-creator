@@ -85,6 +85,10 @@ class UpgradeTest(unittest.TestCase):
         cls._tmp = tempfile.TemporaryDirectory()
         cls.root = pathlib.Path(cls._tmp.name).resolve()
         cls.releases = Releases(cls.root)
+        cls.old_source = cls.root / "rc1-source"
+        cls.old_source.mkdir()
+        subprocess.run(["tar", "-xzf", str(cls.releases.dir / f"v{OLD}" / "assets" / f"slides-skill-{OLD}.tar.gz"),
+                        "-C", str(cls.old_source)], check=True)
         cls.bin = cls.root / "bin"
         cls.bin.mkdir()
         gh = cls.bin / "gh"
@@ -103,13 +107,7 @@ class UpgradeTest(unittest.TestCase):
         self.skill = self.repo / "skills" / "acme-slides"
         self.log = self.work / "gh.log"
         (self.work / "values.json").write_text(json.dumps(VALUES))
-        old_render = self.root / "rc1-source"
-        if not old_render.exists():
-            with tempfile.TemporaryDirectory() as unpack:
-                subprocess.run(["tar", "-xzf", str(self.releases.dir / f"v{OLD}" / "assets" /
-                                                   f"slides-skill-{OLD}.tar.gz"), "-C", unpack], check=True)
-                shutil.copytree(unpack, str(old_render))
-        subprocess.run([sys.executable, str(old_render / "starter" / "render.py"), "--values",
+        subprocess.run([sys.executable, str(self.old_source / "starter" / "render.py"), "--values",
                         str(self.work / "values.json"), "--brand", str(ACME), "--out", str(self.repo)],
                        check=True, capture_output=True)
         self.git("init", "-q", "-b", "main")
@@ -190,7 +188,7 @@ class UpgradeTest(unittest.TestCase):
         self.local_edits()
         result = self.deck("upgrade", "--to", NEW)
         self.assertEqual(result.returncode, 3, result.stdout + result.stderr)
-        engine, docs = self.skill / "engine", self.skill / "engine" / "docs"
+        docs = self.skill / "engine" / "docs"
 
         # Changed only upstream, only locally, new upstream and removed upstream unedited.
         self.assertIn("Upstream only.", (docs / "widgets.md").read_text())

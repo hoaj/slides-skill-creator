@@ -3,10 +3,10 @@ import json
 import unittest
 import zipfile
 
-from tests.helpers import Workspace
+from tests.helpers import BrowserCase, WorkspaceCase
 
 try:
-    from playwright.sync_api import sync_playwright
+    import playwright  # noqa: F401
     HAS_PLAYWRIGHT = True
 except ImportError:
     HAS_PLAYWRIGHT = False
@@ -18,30 +18,14 @@ except ImportError:
 
 
 @unittest.skipUnless(HAS_PLAYWRIGHT, "playwright is not installed")
-class BrowserTest(unittest.TestCase):
+class BrowserTest(BrowserCase):
     @classmethod
     def setUpClass(cls):
-        cls.ws = Workspace()
+        super().setUpClass()
         result = cls.ws.build("plain")
         assert result.returncode == 0, result.stderr
         cls.deck = cls.ws.project / "deck.html"
         cls.manifest = json.loads((cls.ws.engine / "fixtures/plain/brand.json").read_text(encoding="utf-8"))
-        cls.pw = sync_playwright().start()
-        try:
-            cls.browser = cls.pw.chromium.launch(channel="chrome")
-        except Exception:
-            try:
-                cls.browser = cls.pw.chromium.launch()
-            except Exception as e:
-                cls.pw.stop()
-                cls.ws.close()
-                raise unittest.SkipTest(f"no browser: {e}")
-
-    @classmethod
-    def tearDownClass(cls):
-        cls.browser.close()
-        cls.pw.stop()
-        cls.ws.close()
 
     def setUp(self):
         self.context = self.browser.new_context(viewport={"width": 1920, "height": 1080},
@@ -105,8 +89,8 @@ class BrowserTest(unittest.TestCase):
         self.page.evaluate("() => localStorage.clear()")
 
     def test_unknown_saved_classification_falls_back_to_the_pack_default(self):
-        self.page.evaluate("""() => { const d = JSON.parse(JSON.stringify({rev:'r1', classification:'NOT-A-LABEL',
-            header:'', date:null, themes:{}, bloom:{}, html:{}})); localStorage.setItem(deck.STORE_KEY, JSON.stringify(d)); }""")
+        self.page.evaluate("""() => { const d = {rev:'r1', classification:'NOT-A-LABEL',
+            header:'', date:null, themes:{}, bloom:{}, html:{}}; localStorage.setItem(deck.STORE_KEY, JSON.stringify(d)); }""")
         self.page.reload()
         self.page.wait_for_function("() => window.deck && window.DeckContrast")
         self.assertEqual(self.page.inner_text(".deck-classification"), self.manifest["defaultClassification"])
@@ -189,17 +173,13 @@ class BrowserTest(unittest.TestCase):
 
 
 @unittest.skipUnless(HAS_PLAYWRIGHT and HAS_PPTX, "playwright and python-pptx are needed")
-class ExportCommandTest(unittest.TestCase):
+class ExportCommandTest(WorkspaceCase):
     @classmethod
     def setUpClass(cls):
-        cls.ws = Workspace()
+        super().setUpClass()
         assert cls.ws.build("plain").returncode == 0
         cls.out = cls.ws.project / "out" / "deck.pptx"
         cls.result = cls.ws.deck("export-pptx", str(cls.ws.project / "deck.html"), str(cls.out))
-
-    @classmethod
-    def tearDownClass(cls):
-        cls.ws.close()
 
     def test_export_has_right_slide_count_and_live_text(self):
         self.assertEqual(self.result.returncode, 0, self.result.stderr)

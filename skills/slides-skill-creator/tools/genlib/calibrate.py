@@ -219,13 +219,11 @@ def rows(plan, pdf_path, ascent, natural):
     fitz = need("fitz", "pymupdf")
     out = []
     doc = fitz.open(str(pdf_path))
-    for i, page in enumerate(doc):
-        if i >= len(plan):
-            break
+    for page, slide in zip(doc, plan):
         spans = [{"t": _norm(s["text"]), "x": s["bbox"][0], "base": s["origin"][1]}
                  for block in page.get_text("dict")["blocks"] for line in block.get("lines", [])
                  for s in line.get("spans", []) if _norm(s["text"])]
-        for box in plan[i].get("boxes", []):
+        for box in slide.get("boxes", []):
             text = _norm("".join(r["text"] for r in box["runs"]))
             found = [s for s in spans if s["t"] == text] or \
                 [s for s in spans if s["t"].replace(" ", "") == text.replace(" ", "")]

@@ -7,12 +7,12 @@ import tempfile
 import unittest
 import pathlib
 
-from tests.helpers import ENGINE, Workspace
+from tests.helpers import ENGINE, BrowserCase, Workspace, WorkspaceCase
 
 sys.path.insert(0, str(ENGINE))
 
 try:
-    from playwright.sync_api import sync_playwright
+    import playwright  # noqa: F401
     HAS_BROWSER_TOOLS = True
 except ImportError:
     HAS_BROWSER_TOOLS = False
@@ -38,18 +38,14 @@ OVERFLOW = """() => {
 }"""
 
 
-class SampleTemplateTest(unittest.TestCase):
+class SampleTemplateTest(WorkspaceCase):
     @classmethod
     def setUpClass(cls):
-        cls.ws = Workspace()
+        super().setUpClass()
         cls.ws.add_acme()
         for slug in ("acme", "plain"):
             result = cls.ws.stdlib("sample", "--brand", slug, str(cls.ws.project / f"{slug}.html"))
             assert result.returncode == 0, result.stderr
-
-    @classmethod
-    def tearDownClass(cls):
-        cls.ws.close()
 
     def slides(self, slug):
         return re.findall(r'<section\b[^>]*\bclass="slide[^>]*>', self.ws.built(f"{slug}.html"))
@@ -121,30 +117,14 @@ class SampleTemplateTest(unittest.TestCase):
 
 
 @unittest.skipUnless(HAS_COMPARE_TOOLS, "playwright, python-pptx, pymupdf and numpy are needed")
-class SampleInChromeTest(unittest.TestCase):
+class SampleInChromeTest(BrowserCase):
     @classmethod
     def setUpClass(cls):
-        cls.ws = Workspace()
+        super().setUpClass()
         cls.ws.add_acme()
         for slug in ("acme", "plain"):
             result = cls.ws.deck("sample", "--brand", slug, str(cls.ws.project / f"{slug}.html"))
             assert result.returncode == 0, result.stderr
-        cls.pw = sync_playwright().start()
-        try:
-            cls.browser = cls.pw.chromium.launch(channel="chrome")
-        except Exception:
-            try:
-                cls.browser = cls.pw.chromium.launch()
-            except Exception as e:
-                cls.pw.stop()
-                cls.ws.close()
-                raise unittest.SkipTest(f"no browser: {e}")
-
-    @classmethod
-    def tearDownClass(cls):
-        cls.browser.close()
-        cls.pw.stop()
-        cls.ws.close()
 
     def open(self, slug):
         context = self.browser.new_context(viewport={"width": 1920, "height": 1080})

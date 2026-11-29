@@ -18,17 +18,15 @@ sys.path.insert(0, str(REPO / "starter"))
 import release  # noqa: E402
 import render  # noqa: E402
 
-IGNORE = shutil.ignore_patterns("__pycache__", "*.pyc", ".DS_Store")
-
 
 class Repo:
-    """A throwaway git repo with the version files and a copy of the archive's folders."""
+    """A throwaway git repo with the version files and a copy of `folders`."""
 
-    def __init__(self, version="0.1.0-dev"):
+    def __init__(self, version="0.1.0-dev", folders=release.ARCHIVE_FOLDERS):
         self._tmp = tempfile.TemporaryDirectory()
         self.root = pathlib.Path(self._tmp.name).resolve()
-        for folder in release.ARCHIVE_FOLDERS:
-            shutil.copytree(REPO / folder, self.root / folder, ignore=IGNORE)
+        for folder in folders:
+            shutil.copytree(REPO / folder, self.root / folder, ignore=release.lock.COPY_IGNORE)
         self.git("init", "-q", "-b", "main")
         self.git("config", "user.email", "test@example.com")
         self.git("config", "user.name", "test")
@@ -59,7 +57,7 @@ class Repo:
 
 class VersionTest(unittest.TestCase):
     def setUp(self):
-        self.repo = Repo()
+        self.repo = Repo(folders=())
         self.addCleanup(self.repo.close)
 
     def test_order_of_dev_candidates_and_release(self):
@@ -123,7 +121,7 @@ class VersionTest(unittest.TestCase):
 
 class PlanTest(unittest.TestCase):
     def setUp(self):
-        self.repo = Repo()
+        self.repo = Repo(folders=())
         self.addCleanup(self.repo.close)
 
     def test_dev_is_never_released(self):

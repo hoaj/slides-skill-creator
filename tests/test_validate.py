@@ -2,21 +2,12 @@ import json
 import shutil
 import unittest
 
-from tests.helpers import TEMPLATE, Workspace
+from tests.helpers import TEMPLATE, WorkspaceCase
 
 
-class ValidatorTest(unittest.TestCase):
-    @classmethod
-    def setUpClass(cls):
-        cls.ws = Workspace()
-
-    @classmethod
-    def tearDownClass(cls):
-        cls.ws.close()
-
+class ValidatorTest(WorkspaceCase):
     def tearDown(self):
-        for pack in (self.ws.skill / "brands").iterdir():
-            shutil.rmtree(str(pack))
+        self.ws.clear_brands()
 
     def assert_stops(self, slug, *expected):
         result = self.ws.check(slug)
@@ -367,16 +358,8 @@ class ValidatorTest(unittest.TestCase):
         self.assertIn("fonts/gone.woff2", result.stderr)
 
 
-class DeckTypeRecordTest(unittest.TestCase):
+class DeckTypeRecordTest(WorkspaceCase):
     TYPE = "---\nname: Review\nwhen: A review\n---\n"
-
-    @classmethod
-    def setUpClass(cls):
-        cls.ws = Workspace()
-
-    @classmethod
-    def tearDownClass(cls):
-        cls.ws.close()
 
     def setUp(self):
         self.pack = self.ws.add_pack("typed")

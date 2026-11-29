@@ -2,7 +2,7 @@ import json
 import re
 import unittest
 
-from tests.helpers import TEMPLATE, Workspace
+from tests.helpers import TEMPLATE, WorkspaceCase
 
 
 def deep_del(manifest, dotted):
@@ -12,15 +12,11 @@ def deep_del(manifest, dotted):
     del manifest[keys[-1]]
 
 
-class BuildPlainTest(unittest.TestCase):
+class BuildPlainTest(WorkspaceCase):
     @classmethod
     def setUpClass(cls):
-        cls.ws = Workspace()
+        super().setUpClass()
         cls.result = cls.ws.build("plain")
-
-    @classmethod
-    def tearDownClass(cls):
-        cls.ws.close()
 
     def test_builds_on_the_standard_library(self):
         self.assertEqual(self.result.returncode, 0, self.result.stderr)
@@ -60,15 +56,7 @@ class BuildPlainTest(unittest.TestCase):
         self.assertNotIn("window.DeckIcons =", self.ws.built())
 
 
-class PackErrorTest(unittest.TestCase):
-    @classmethod
-    def setUpClass(cls):
-        cls.ws = Workspace()
-
-    @classmethod
-    def tearDownClass(cls):
-        cls.ws.close()
-
+class PackErrorTest(WorkspaceCase):
     def assert_stops(self, slug, *expected):
         result = self.ws.build(slug, out=f"{slug}.html")
         self.assertEqual(result.returncode, 1, result.stdout)
@@ -166,15 +154,11 @@ class PackErrorTest(unittest.TestCase):
         self.assert_stops("badjson", "brands/badjson/brand.json", "JSON")
 
 
-class TemplateErrorTest(unittest.TestCase):
+class TemplateErrorTest(WorkspaceCase):
     @classmethod
     def setUpClass(cls):
-        cls.ws = Workspace()
+        super().setUpClass()
         cls.text = TEMPLATE.read_text(encoding="utf-8")
-
-    @classmethod
-    def tearDownClass(cls):
-        cls.ws.close()
 
     def build_with(self, text, name):
         path = self.ws.project / f"{name}.template.html"
@@ -211,15 +195,7 @@ class TemplateErrorTest(unittest.TestCase):
         self.assertEqual(self.ws.build("markerish", out="markerish.html").returncode, 0)
 
 
-class PackFeaturesTest(unittest.TestCase):
-    @classmethod
-    def setUpClass(cls):
-        cls.ws = Workspace()
-
-    @classmethod
-    def tearDownClass(cls):
-        cls.ws.close()
-
+class PackFeaturesTest(WorkspaceCase):
     def test_classification_labels_and_default_come_from_the_pack(self):
         self.ws.add_pack("labels", lambda m: m.update(classifications=["ALPHA", "BETA", "none"],
                                                       defaultClassification="BETA"))

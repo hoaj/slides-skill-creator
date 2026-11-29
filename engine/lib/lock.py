@@ -1,4 +1,4 @@
-"""Hash a folder of files and read `engine.lock`.
+"""Hash a folder of files, and read and write `engine.lock`.
 
 The hashes must stay stable: `engine.lock`, the release manifest and Upgrade all compare them.
 This module takes every path as an argument and imports only the standard library, so the
@@ -7,13 +7,16 @@ Starter renderer and the release tools can use it too.
 import hashlib
 import json
 import pathlib
+import shutil
 
 IGNORED_DIRS = {"__pycache__"}
 IGNORED_NAMES = {".DS_Store"}
 IGNORED_SUFFIXES = (".pyc",)
+# For shutil.copytree, so a copy holds exactly the files that are hashed.
+COPY_IGNORE = shutil.ignore_patterns(*IGNORED_DIRS, *IGNORED_NAMES, *("*" + s for s in IGNORED_SUFFIXES))
 
 
-def _ignored(relative):
+def ignored(relative):
     return (any(part in IGNORED_DIRS for part in relative.parts)
             or relative.name in IGNORED_NAMES
             or relative.name.endswith(IGNORED_SUFFIXES))
@@ -25,7 +28,7 @@ def file_hashes(root):
     found = {}
     for path in root.rglob("*"):
         relative = path.relative_to(root)
-        if path.is_file() and not _ignored(relative):
+        if path.is_file() and not ignored(relative):
             found[relative.as_posix()] = hashlib.sha256(path.read_bytes()).hexdigest()
     return dict(sorted(found.items()))
 
@@ -48,6 +51,11 @@ def read(path):
     if not isinstance(files, dict) or not all(isinstance(v, str) for v in files.values()):
         raise ValueError(f"{path}: engineFiles is missing or not a map of hashes")
     return data
+
+
+def write(path, data):
+    """Write a lock in its one form, with LF line endings on every OS."""
+    pathlib.Path(path).write_bytes((json.dumps(data, indent=2) + "\n").encode("utf-8"))
 
 
 def local_edits(engine, recorded):

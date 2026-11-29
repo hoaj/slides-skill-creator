@@ -11,19 +11,12 @@ import pathlib
 import platform
 import shutil
 import sys
+from importlib.metadata import PackageNotFoundError, version as package_version
 
-from . import lock, packs
-from .common import BRANDS, ENGINE, RUNTIME, SKILL, DeckError
+from . import build, lock, packs
+from .common import ENGINE, RUNTIME, SKILL, DeckError
 
-try:
-    from importlib.metadata import PackageNotFoundError, version as package_version
-except ImportError:  # pragma: no cover - Python 3.8+ has it; deck.py enforces that
-    package_version = None
-    PackageNotFoundError = Exception
-
-ENGINE_FILES = ("viewport-base.css", "widgets.css", "chrome.css", "widgets.js",
-                "deck-controller.js", "contrast-guard.js", "edit-icons.js",
-                "pptx-export.js", "pptxgen.bundle.js")
+ENGINE_FILES = tuple(build.RUNTIME_MARKERS.values())
 # (import name, package name, what it is for)
 OPTIONAL = (("pptx", "python-pptx", "export-pptx and extract-pptx"),
             ("playwright", "playwright", "export-pptx"),
@@ -84,7 +77,7 @@ def dependency(module, package):
     if importlib.util.find_spec(module) is None:
         return None
     try:
-        return package_version(package) if package_version else "installed"
+        return package_version(package)
     except PackageNotFoundError:
         return "installed"
 
@@ -95,12 +88,8 @@ def missing_engine_files():
 
 def pack_status():
     """{slug: error or None} for every pack in <skill>/brands, plus the hidden pack."""
-    slugs = [packs.HIDDEN_PACK]
-    if BRANDS.is_dir():
-        slugs += sorted(p.name for p in BRANDS.iterdir()
-                        if (p / "brand.json").is_file() and p.name != packs.HIDDEN_PACK)
     status = {}
-    for slug in slugs:
+    for slug in [packs.HIDDEN_PACK] + packs.brand_slugs():
         try:
             packs.load(slug)
             status[slug] = None
@@ -162,9 +151,7 @@ def run(report_only=False):
     print(f"Python: {platform.python_version()}\n")
 
     print("Required")
-    ok = sys.version_info >= (3, 8)
-    print(f"  {tag(ok)} Python 3.8 or newer")
-    problems += 0 if ok else 1
+    print(f"  {tag(True)} Python 3.8 or newer")   # deck.py stops on an older one
     missing = missing_engine_files()
     print(f"  {tag(not missing)} Engine files ({len(ENGINE_FILES) - len(missing)}/{len(ENGINE_FILES)})")
     for name in missing:

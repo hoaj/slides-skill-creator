@@ -23,7 +23,6 @@ from .common import RUNTIME, DeckError, display, ensure_outside_skill
 # An inlined SVG's XML prolog means nothing inside an HTML document.
 XML_PROLOG = re.compile(r"^\s*<\?xml[^>]*\?>\s*")
 STAGE_OR_SLIDE = re.compile(r"<(?:main|section)\b[^>]*>", re.S)
-THEME_ATTR = re.compile(r'\bdata-theme="([^"]*)"')
 CLASSIFICATION_ATTR = re.compile(r'\bdata-classification="([^"]*)"')
 FRAME = re.compile(r'class="[^"]*\bdeck-frame\b[^"]*"')
 STAGE_TAG = re.compile(r'<[a-z]+\b[^>]*\bid="deckStage"[^>]*>', re.S)
@@ -40,12 +39,12 @@ RUNTIME_MARKERS = {
     "/*__CONTROLLER_JS__*/": "deck-controller.js",
     "/*__CONTRAST_JS__*/": "contrast-guard.js",
     "/*__EDIT_ICONS_JS__*/": "edit-icons.js",
-    "/*__PPTXGEN_JS__*/": "pptxgen.bundle.js",
     "/*__PPTX_EXPORT_JS__*/": "pptx-export.js",
+    "/*__PPTXGEN_JS__*/": "pptxgen.bundle.js",
 }
 
 
-def pptx_font_facts(pack, html=""):
+def pptx_font_facts(pack, html):
     """Everything the PowerPoint export needs to know about a pack's font files.
 
     Returns (weight -> {name, bold}, natural line height, missing codepoints).
@@ -59,7 +58,7 @@ def pptx_font_facts(pack, html=""):
 
     Needs fontTools, and only for a pack with font files.
     """
-    files = sorted(pack.path("fonts").glob("*.woff2")) if pack.path("fonts").is_dir() else []
+    files = pack.font_files()
     if not files:
         return {}, None, []
     try:
@@ -93,7 +92,7 @@ def pptx_font_facts(pack, html=""):
     return fonts, natural, sorted(used - covered) if covered else []
 
 
-def brand_config_js(pack, html=""):
+def brand_config_js(pack, html):
     """The window.DeckBrand script: the only brand data the runtime reads."""
     m = pack.manifest
     cfg = {
@@ -133,7 +132,7 @@ def _check_template(html, template, pack):
         raise DeckError(f'{name}: no <div class="deck-frame"> block. See engine/docs/html-template.md')
     themes = {t["value"] for t in m["themes"]}
     for tag in STAGE_OR_SLIDE.findall(html):
-        theme = THEME_ATTR.search(tag)
+        theme = layouts.THEME_ATTR.search(tag)
         if theme and theme.group(1) not in themes:
             raise DeckError(f"{name}: data-theme=\"{theme.group(1)}\" is not a theme of Brand "
                             f"pack '{pack.slug}'. Themes: {', '.join(sorted(themes))}")

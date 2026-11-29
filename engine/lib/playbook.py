@@ -15,7 +15,7 @@ import json
 import re
 
 from . import layouts
-from .common import ENGINE, DeckError, display
+from .common import ENGINE, DeckError, Problem, display
 
 ACTIONS = ("guide", "after", "replace", "skip")
 QUESTION_ID = re.compile(r"^[a-z][a-z0-9-]*$")
@@ -32,27 +32,26 @@ def engine_interview():
     return json.loads((ENGINE / "interview.json").read_text(encoding="utf-8"))
 
 
-def protected_question_ids():
-    return [q["id"] for q in engine_interview()["questions"] if q["protected"]]
-
-
 def protected_step_ids():
     return [s["id"] for s in engine_interview()["steps"]]
 
 
 class Problems:
-    """Errors and warnings as (file, where, problem, fix)."""
+    """Errors and warnings, each kept once however many merges find it."""
 
     def __init__(self):
         self.errors, self.warnings = [], []
 
     def error(self, path, where, problem, fix):
-        self.errors.append((display(path), where, problem, fix))
+        self._add(self.errors, Problem(display(path), where, problem, fix))
 
     def warn(self, path, where, problem, fix):
-        item = (display(path), where, problem, fix)
-        if item not in self.warnings:
-            self.warnings.append(item)
+        self._add(self.warnings, Problem(display(path), where, problem, fix))
+
+    @staticmethod
+    def _add(found, problem):
+        if problem not in found:
+            found.append(problem)
 
 
 class Rule:
@@ -67,9 +66,9 @@ class Rule:
 
 
 def _parse_body(rule, lines, path, problems):
-    body = [(n, s.strip()) for n, s in lines if s.strip()]
+    body = [s.strip() for s in lines if s.strip()]
     if rule.action == "after":
-        hit = FIELD.match(body[0][1]) if body else None
+        hit = FIELD.match(body[0]) if body else None
         if not (hit and hit.group(1) == "id" and hit.group(2).strip()):
             problems.error(path, rule.where, "has no 'id:' line.",
                            "Start the rule's text with a line such as: id: my-question")
@@ -80,7 +79,7 @@ def _parse_body(rule, lines, path, problems):
                            "Use lowercase letters, digits and hyphens.")
         body = body[1:]
     if rule.action == "skip":
-        answers = [FIELD.match(s) for _, s in body]
+        answers = [FIELD.match(s) for s in body]
         answers = [a.group(2).strip() for a in answers if a and a.group(1) == "answer"]
         if not (answers and answers[0]):
             problems.error(path, rule.where, "has no answer, so later steps would not know the value.",
@@ -89,7 +88,7 @@ def _parse_body(rule, lines, path, problems):
         rule.answer = answers[0]
         return
     text = []
-    for _, s in body:
+    for s in body:
         bullet = BULLET.match(s)
         if bullet:
             rule.options.append(bullet.group(1).strip())
@@ -115,7 +114,7 @@ def parse_rules(numbered_lines, level, path, problems):
         hit = heading.match(line)
         if not hit:
             if current is not None:
-                body.append((n, line))
+                body.append(line)
             continue
         flush()
         current, body = None, []
@@ -247,13 +246,13 @@ def _apply_after(questions, rules, path, problems, source):
     """Insert `after` questions, repeating so one new question can anchor another."""
     pending = [r for r in rules if r.action == "after" and r.new_id]
     protected = protected_step_ids()
+    taken = {*protected, *(q["id"] for q in questions)}
     last = {}
     for rule in pending:
-        if rule.new_id in protected or any(q["id"] == rule.new_id for q in questions):
+        if rule.new_id in taken:
             problems.error(path, rule.where, f"adds the id '{rule.new_id}', which already exists.",
                            "Give the new question an id of its own.")
-    pending = [r for r in pending
-               if r.new_id not in protected and not any(q["id"] == r.new_id for q in questions)]
+    pending = [r for r in pending if r.new_id not in taken]
     ids = [r.new_id for r in pending]
     for rule in pending:
         if ids.count(rule.new_id) > 1:
@@ -342,9 +341,13 @@ def _finish(question):
 
 
 def merge(pack, type_id=None):
-    """(the merged Interview as plain data, Problems). Unknown `type_id` is a DeckError."""
+    """The merged Interview as plain data. Unknown `type_id` is a DeckError."""
     problems = Problems()
     brand, types = load_rules(pack, problems)
+    return _merge(pack, brand, types, type_id, problems)
+
+
+def _merge(pack, brand, types, type_id, problems):
     deck_type = None
     if type_id:
         deck_type = types.get(type_id)
@@ -372,7 +375,7 @@ def merge(pack, type_id=None):
     steps = copy.deepcopy(engine_interview()["steps"])
     for step in steps:
         step["protected"] = True
-    result = {
+    return {
         "brand": {"slug": pack.slug, "name": pack.manifest.get("name", pack.slug)},
         "deckType": {"id": deck_type.id, "name": deck_type.name, "when": deck_type.when} if deck_type else None,
         "questions": questions,
@@ -381,32 +384,17 @@ def merge(pack, type_id=None):
         "outlineProposal": deck_type.outline if deck_type else [],
         "contentRules": deck_type.content_rules if deck_type else [],
         "layouts": {"recommended": layers_for_layouts, "base": layouts.base_ids(), "own": layouts.own_ids(pack)},
-        "warnings": [_as_text(w) for w in problems.warnings],
+        "warnings": [str(w) for w in problems.warnings],
     }
-    return result, problems
-
-
-def _as_text(item):
-    file, where, problem, fix = item
-    return f"{file}: {where} {problem} Fix: {fix}"
 
 
 def check(pack):
     """Every Playbook problem: the brand rules alone, and with each Deck type."""
-    combined = Problems()
-    _record(combined, merge(pack)[1])
-    for type_id in sorted(p.stem for p in deck_type_paths(pack)):
-        _record(combined, merge(pack, type_id)[1])
-    return combined
-
-
-def _record(combined, problems):
-    for item in problems.errors:
-        if item not in combined.errors:
-            combined.errors.append(item)
-    for item in problems.warnings:
-        if item not in combined.warnings:
-            combined.warnings.append(item)
+    problems = Problems()
+    brand, types = load_rules(pack, problems)
+    for type_id in [None, *sorted(types)]:
+        _merge(pack, brand, types, type_id, problems)
+    return problems
 
 
 def list_deck_types(pack):

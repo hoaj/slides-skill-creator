@@ -38,7 +38,6 @@ def require_valid(folder):
     if not result["valid"]:
         raise GenError("the Brand pack is not valid; fix every error, then run the command again",
                        errors=result["errors"])
-    return result
 
 
 def init(out, slug, name, aliases):

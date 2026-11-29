@@ -1,6 +1,7 @@
 """The Engine's workflow file and layout ids, read as the contract they are."""
 import json
 import re
+import sys
 import unittest
 
 from tests.helpers import ENGINE
@@ -17,9 +18,7 @@ class WorkflowTest(unittest.TestCase):
                 self.assertTrue(line.strip().startswith("python3 <skill>/engine/deck.py "), line)
 
     def test_every_named_command_exists(self):
-        sys_path = str(ENGINE)
-        import sys
-        sys.path.insert(0, sys_path)
+        sys.path.insert(0, str(ENGINE))
         from deck import parser
         known = parser()._subparsers._group_actions[0].choices
         for name in re.findall(r"deck\.py ([a-z-]+)", WORKFLOW):

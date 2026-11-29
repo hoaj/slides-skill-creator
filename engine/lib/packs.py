@@ -24,6 +24,10 @@ class Pack:
         p = self.path(*parts)
         return p if p.is_file() else None
 
+    def font_files(self):
+        folder = self.path("fonts")
+        return sorted(folder.glob("*.woff2")) if folder.is_dir() else []
+
 
 def pack_dir(slug):
     """`plain` always means the Engine's hidden test pack."""
@@ -40,22 +44,25 @@ def _read_manifest(path):
     return data
 
 
+def brand_slugs():
+    """Every pack in <skill>/brands, without the hidden test pack."""
+    if not BRANDS.is_dir():
+        return []
+    return sorted(p.name for p in BRANDS.iterdir()
+                  if (p / "brand.json").is_file() and p.name != HIDDEN_PACK)
+
+
 def list_packs():
     """([(slug, name, aliases)], [problem]) for <skill>/brands, without the hidden pack."""
     found, problems = [], []
-    if not BRANDS.is_dir():
-        return found, problems
-    for folder in sorted(p for p in BRANDS.iterdir() if p.is_dir()):
-        manifest = folder / "brand.json"
-        if folder.name == HIDDEN_PACK or not manifest.is_file():
-            continue
+    for slug in brand_slugs():
         try:
-            data = _read_manifest(manifest)
+            data = _read_manifest(BRANDS / slug / "brand.json")
         except DeckError as e:
             problems.append(str(e))
             continue
         aliases = data.get("aliases")
-        found.append((folder.name, str(data.get("name", folder.name)),
+        found.append((slug, str(data.get("name", slug)),
                       [str(a) for a in aliases] if isinstance(aliases, list) else []))
     return found, problems
 
@@ -88,17 +95,9 @@ def load(slug):
 
 def all_slugs():
     """Every pack in <skill>/brands, then the hidden test pack."""
-    slugs = []
-    if BRANDS.is_dir():
-        slugs = sorted(p.name for p in BRANDS.iterdir()
-                       if (p / "brand.json").is_file() and p.name != HIDDEN_PACK)
-    return slugs + [HIDDEN_PACK]
+    return brand_slugs() + [HIDDEN_PACK]
 
 
 def warnings(pack):
     """What still works but is worth saying."""
     return [str(w) for w in pack.report.warnings]
-
-
-def required_tokens():
-    return validate.required_tokens()

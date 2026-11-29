@@ -11,6 +11,9 @@ import pathlib
 import re
 import subprocess
 import tarfile
+from concurrent.futures import ThreadPoolExecutor
+
+from .common import DeckError
 
 REPO = "hoaj/slides-skill-creator"
 SIGNER = f"{REPO}/.github/workflows/release.yml"
@@ -21,7 +24,7 @@ MANIFEST = "release-manifest.json"
 SUMS = "SHA256SUMS"
 
 
-class ReleaseError(Exception):
+class ReleaseError(DeckError):
     pass
 
 
@@ -39,12 +42,12 @@ def archive_name(version):
     return f"slides-skill-{version}.tar.gz"
 
 
-def gh(*args, check=True):
+def gh(*args):
     try:
         result = subprocess.run(["gh", *args], capture_output=True, text=True)
     except FileNotFoundError:
         raise ReleaseError("`gh` is not installed. Install the GitHub CLI 2.81 or later.")
-    if check and result.returncode:
+    if result.returncode:
         detail = (result.stderr or result.stdout).strip().splitlines()
         raise ReleaseError(f"`gh {' '.join(args[:2])}` failed: {detail[-1] if detail else 'no output'}")
     return result
@@ -113,9 +116,13 @@ def fetch(version, dest):
         if not path.is_file():
             raise ReleaseError(f"release {tag} has no {path.name}")
     gh("release", "verify", tag, "-R", REPO)
+    checks = []
     for path in (archive, assets / MANIFEST, assets / SUMS):
-        gh("release", "verify-asset", tag, str(path), "-R", REPO)
-        gh("attestation", "verify", str(path), "--repo", REPO, "--signer-workflow", SIGNER)
+        checks += [("release", "verify-asset", tag, str(path), "-R", REPO),
+                   ("attestation", "verify", str(path), "--repo", REPO, "--signer-workflow", SIGNER)]
+    # Seconds each over the network, so at once. Reading the results raises the first failure in order.
+    with ThreadPoolExecutor(len(checks)) as pool:
+        list(pool.map(lambda check: gh(*check), checks))
 
     sums = {}
     for line in (assets / SUMS).read_text(encoding="utf-8").splitlines():

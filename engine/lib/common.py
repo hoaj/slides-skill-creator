@@ -1,5 +1,6 @@
 """Paths and errors shared by the Engine's commands."""
 import pathlib
+from typing import NamedTuple
 
 ENGINE = pathlib.Path(__file__).resolve().parent.parent
 SKILL = ENGINE.parent
@@ -10,6 +11,18 @@ FIXTURES = ENGINE / "fixtures"
 
 class DeckError(Exception):
     """A problem the user can fix. deck.py prints it and exits with status 1."""
+
+
+class Problem(NamedTuple):
+    """One thing wrong with a Brand pack, with where it is and how to fix it."""
+    file: str
+    where: str
+    problem: str
+    fix: str
+
+    def __str__(self):
+        where = f" {self.where}" if self.where else ""
+        return f"{self.file}:{where} {self.problem} Fix: {self.fix}"
 
 
 def display(path):

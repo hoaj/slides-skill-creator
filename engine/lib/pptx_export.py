@@ -39,7 +39,7 @@ def _launch(pw):
                         f"python3 -m playwright install chromium ({e})")
 
 
-def measure_and_render(deck_html, png_dir, scale=2, render=True):
+def measure_and_render(deck_html, png_dir, scale):
     """(layout plan, text-free PNG per slide, whether the deck has a PowerPoint calibration)."""
     from playwright.sync_api import sync_playwright
 
@@ -69,7 +69,7 @@ def measure_and_render(deck_html, png_dir, scale=2, render=True):
         page.wait_for_timeout(60)
 
         pngs = []
-        for i, el in enumerate(page.query_selector_all(".slide") if render else []):
+        for i, el in enumerate(page.query_selector_all(".slide")):
             out = png_dir / f"slide{i + 1:03d}.png"
             el.screenshot(path=str(out))
             pngs.append(out)
@@ -77,13 +77,12 @@ def measure_and_render(deck_html, png_dir, scale=2, render=True):
     return slides, pngs, calibrated
 
 
-def build(deck_html, out_pptx, image_only=False, scale=2, work=None):
+def build(deck_html, out_pptx, image_only, scale, work):
     from pptx import Presentation
     from pptx.dml.color import RGBColor
     from pptx.enum.text import MSO_ANCHOR, MSO_AUTO_SIZE, PP_ALIGN
     from pptx.util import Emu, Pt
 
-    work = work or out_pptx.parent / (out_pptx.stem + ".slides")
     layout, pngs, calibrated = measure_and_render(deck_html, work, scale)
 
     align = {"left": PP_ALIGN.LEFT, "right": PP_ALIGN.RIGHT,
@@ -134,11 +133,7 @@ def build(deck_html, out_pptx, image_only=False, scale=2, work=None):
 
     out_pptx.parent.mkdir(parents=True, exist_ok=True)
     prs.save(str(out_pptx))
-    return len(layout), n_text, work, layout, calibrated
-
-
-def font_files(pack):
-    return sorted(pack.path("fonts").glob("*.woff2")) if pack.path("fonts").is_dir() else []
+    return layout, n_text, calibrated
 
 
 def export_fonts(pack, dest):
@@ -150,7 +145,7 @@ def export_fonts(pack, dest):
                         "python3 -m pip install fonttools brotli")
     dest.mkdir(parents=True, exist_ok=True)
     written = []
-    for p in font_files(pack):
+    for p in pack.font_files():
         font = TTFont(p)
         font.flavor = None
         out = dest / (p.stem + ".ttf")
@@ -178,13 +173,13 @@ def run(args):
             raise DeckError("--fonts needs --brand <slug>")
         ensure_outside_skill(args.fonts, "exported fonts")
         pack = packs.load(args.brand)
-        if not font_files(pack):
+        if not pack.font_files():
             raise DeckError(f"Brand pack '{pack.slug}' has no font files to export")
     if args.json:
         ensure_outside_skill(args.json, "the layout plan")
 
-    n, boxes, work, layout, calibrated = build(deck, out, args.image_only, args.scale, work)
-    print(f"Wrote {out}: {n} slides, {boxes} live text boxes, backgrounds in {work}/")
+    layout, boxes, calibrated = build(deck, out, args.image_only, args.scale, work)
+    print(f"Wrote {out}: {len(layout)} slides, {boxes} live text boxes, backgrounds in {work}/")
     if not calibrated and not args.image_only:
         print("warning: this deck has no PowerPoint calibration (pptxLead), so no vertical "
               "correction was applied", file=sys.stderr)

@@ -36,18 +36,8 @@ SHIPPED = ("engine", "starter", "upgrade", "migrations", "skills", "brands", "ex
 # The archive's top-level folders, the ones Upgrade unpacks.
 ARCHIVE_FOLDERS = releases.ARCHIVE_FOLDERS
 VERSION = releases.VERSION
-
-
-class ReleaseError(Exception):
-    pass
-
-
-def parse(version):
-    """A sort key: X.Y.Z-dev < X.Y.Z-rc.1 < X.Y.Z-rc.2 < X.Y.Z."""
-    try:
-        return releases.parse(version)
-    except releases.ReleaseError as e:
-        raise ReleaseError(str(e))
+ReleaseError = releases.ReleaseError
+parse = releases.parse
 
 
 def _git(root, *args):
@@ -164,7 +154,7 @@ def build(root, out):
     root = pathlib.Path(root)
     current = version(root)
     dirty = [line for line in _git(root, "status", "--porcelain", "--", *ARCHIVE_FOLDERS).splitlines()
-             if not lock._ignored(pathlib.PurePosixPath(line[3:].strip('"')))]
+             if not lock.ignored(pathlib.PurePosixPath(line[3:].strip('"')))]
     if dirty:
         raise ReleaseError("uncommitted changes would not match the commit: " + "; ".join(dirty))
 
@@ -180,10 +170,10 @@ def build(root, out):
     }
     assets = {
         archive: _tarball(files),
-        "release-manifest.json": (json.dumps(manifest, indent=2) + "\n").encode("utf-8"),
+        releases.MANIFEST: (json.dumps(manifest, indent=2) + "\n").encode("utf-8"),
     }
-    assets["SHA256SUMS"] = "".join(f"{_sha256(data)}  {name}\n"
-                                   for name, data in sorted(assets.items())).encode("utf-8")
+    assets[releases.SUMS] = "".join(f"{_sha256(data)}  {name}\n"
+                                     for name, data in sorted(assets.items())).encode("utf-8")
     out = pathlib.Path(out)
     out.mkdir(parents=True, exist_ok=True)
     for name, data in assets.items():

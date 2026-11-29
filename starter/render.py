@@ -26,6 +26,8 @@ TEMPLATES = HERE / "files"
 sys.path.insert(0, str(ENGINE))
 
 from lib import lock  # noqa: E402
+from lib.packs import HIDDEN_PACK  # noqa: E402
+from lib.triggers import MAX_DESCRIPTION, MAX_NAME  # noqa: E402
 from lib.validate import FORMAT_VERSION  # noqa: E402
 
 SKILL_NAME = re.compile(r"[a-z0-9]+(?:-[a-z0-9]+)*-slides")
@@ -33,9 +35,7 @@ REPO_NAME = re.compile(r"[A-Za-z0-9_.-]+/[A-Za-z0-9_.-]+")
 VERSION = re.compile(r"\d+\.\d+\.\d+")
 TOKEN = re.compile(r"__[A-Z][A-Z_]*__")
 MARKER = re.compile(r"^(\s*)#@(standalone|shared) ?(.*)$")
-# Agent skill names stop at 64 characters, and the feedback skill adds "-feedback".
-MAX_SKILL_NAME = 64 - len("-feedback")
-MAX_DESCRIPTION = 1024
+MAX_SKILL_NAME = MAX_NAME - len("-feedback")     # the feedback skill's name is the longest
 
 
 class StarterError(Exception):
@@ -167,7 +167,7 @@ def create(values, out, brands):
     for brand in brand_dirs:
         if not (brand / "brand.json").is_file():
             raise StarterError(f"not a Brand pack (no brand.json): {brand}")
-        if brand.name == "plain":
+        if brand.name == HIDDEN_PACK:
             raise StarterError("`plain` is the Engine's hidden test pack and cannot be added")
     if len({b.name for b in brand_dirs}) != len(brand_dirs):
         raise StarterError("two Brand packs have the same folder name")
@@ -184,12 +184,10 @@ def create(values, out, brands):
         target = out / path
         target.parent.mkdir(parents=True, exist_ok=True)
         target.write_bytes(text.encode("utf-8"))
-    ignore = shutil.ignore_patterns("__pycache__", "*.pyc", ".DS_Store")
-    shutil.copytree(ENGINE, skill_dir / "engine", ignore=ignore)
+    shutil.copytree(ENGINE, skill_dir / "engine", ignore=lock.COPY_IGNORE)
     for brand in brand_dirs:
-        shutil.copytree(brand, skill_dir / "brands" / brand.name, ignore=ignore)
-    (skill_dir / "engine.lock").write_bytes(
-        (json.dumps(lock_data(values), indent=2) + "\n").encode("utf-8"))
+        shutil.copytree(brand, skill_dir / "brands" / brand.name, ignore=lock.COPY_IGNORE)
+    lock.write(skill_dir / "engine.lock", lock_data(values))
     return {"skill": values["skill"], "layout": values["layout"], "skillDir": str(skill_dir),
             "starterFiles": sorted(files), "brands": sorted(b.name for b in brand_dirs)}
 
