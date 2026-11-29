@@ -4,8 +4,10 @@ This copy of the Engine only checks the repo, finds the target and verifies it. 
 migrations, the checks and the PR run from the new release, so a fix to Upgrade works on its
 first use. Nothing here runs unless asked, so deck builds stay offline.
 """
+import os
 import pathlib
 import shutil
+import signal
 import subprocess
 import sys
 
@@ -45,6 +47,18 @@ def target_version(to):
     return stable[-1]
 
 
+def _call(cmd):
+    """subprocess.call, but an interrupt lets the child and its `gh` end before it is raised here."""
+    with subprocess.Popen(cmd) as child:
+        try:
+            return child.wait()
+        except KeyboardInterrupt:
+            if os.name != "nt":         # on Windows, Ctrl-C always reaches the child too
+                child.send_signal(signal.SIGINT)
+            child.wait()
+            raise
+
+
 def run(to=None, check_only=False):
     if _in_cache(SKILL):
         raise DeckError("this is an installed copy of the skill. Run Upgrade in the skill's own repo.")
@@ -80,8 +94,8 @@ def run(to=None, check_only=False):
     state.mkdir(parents=True)
     try:
         _, archive_sha = releases.fetch(target, state / "new")
-        return subprocess.call([sys.executable, str(script), "start", "--skill", str(SKILL),
-                                "--to", target, "--archive-sha256", archive_sha])
+        return _call([sys.executable, str(script), "start", "--skill", str(SKILL),
+                      "--to", target, "--archive-sha256", archive_sha])
     except BaseException:           # Ctrl-C too. With a state.json, `continue` and `abort` work.
         if not (state / "state.json").exists():
             shutil.rmtree(str(state), ignore_errors=True)

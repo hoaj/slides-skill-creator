@@ -569,7 +569,8 @@ class Deck {
     this.slides.forEach(s => this._markEditable(s, this.editing));
     if (this.editing) {
       document.body.classList.remove('presenting');
-      this.slides.forEach(s => s.addEventListener('input', this._onInput = () => this._save(), { once: false }));
+      this._onInput = this._onInput || (() => this._save());      // adding the same listener again does nothing
+      this.slides.forEach(s => s.addEventListener('input', this._onInput));
     }
     // Entering/leaving edit mode snapshots state but isn't itself a content edit, so
     // don't pop the "local edits" badge for it — only actual edits should.

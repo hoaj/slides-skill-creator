@@ -2,7 +2,7 @@
   "name": "slides-skill-creator",
   "owner": { "name": "hoaj" },
   "metadata": {
-    "description": "slides-skill-creator for Cursor. Claude Code and Copilot CLI install it from the hoaj marketplace in hoaj/plugins."
+    "description": "slides-skill-creator for Cursor. Other agents install it from the hoaj marketplace, hoaj/agent-marketplace."
   },
   "plugins": [
     {

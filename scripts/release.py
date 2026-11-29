@@ -6,7 +6,7 @@
     python3 scripts/release.py latest
     python3 scripts/release.py build --out <folder>
 
-One version covers the Engine and the Generator. It lives in engine/VERSION and the three
+One version covers the Engine and the Generator. It lives in engine/VERSION and the four
 plugin manifests, which must agree. It is X.Y.Z, X.Y.Z-rc.N, or X.Y.Z-dev before the first
 release; a -dev version is never released.
 
@@ -29,10 +29,11 @@ sys.path.insert(0, str(ROOT / "engine"))
 
 from lib import lock, releases  # noqa: E402
 
-MANIFESTS = (".claude-plugin/plugin.json", ".cursor-plugin/plugin.json", ".github/plugin/plugin.json")
+MANIFESTS = (".claude-plugin/plugin.json", ".codex-plugin/plugin.json", ".cursor-plugin/plugin.json",
+             ".github/plugin/plugin.json")
 # What a user installs or Upgrade receives. A pull request that changes one must raise the version.
 SHIPPED = ("engine", "starter", "upgrade", "migrations", "skills", "brands", "examples",
-           ".claude-plugin", ".cursor-plugin", ".github/plugin", "LICENSE")
+           ".claude-plugin", ".codex-plugin", ".cursor-plugin", ".github/plugin", "LICENSE")
 # The archive's top-level folders, the ones Upgrade unpacks.
 ARCHIVE_FOLDERS = releases.ARCHIVE_FOLDERS
 VERSION = releases.VERSION

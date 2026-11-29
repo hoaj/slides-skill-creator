@@ -42,9 +42,9 @@ def archive_name(version):
     return f"slides-skill-{version}.tar.gz"
 
 
-def gh(*args):
+def gh(*args, cwd=None):
     try:
-        result = subprocess.run(["gh", *args], capture_output=True, text=True)
+        result = subprocess.run(["gh", *args], capture_output=True, text=True, cwd=cwd)
     except FileNotFoundError:
         raise ReleaseError("`gh` is not installed. Install the GitHub CLI 2.81 or later.")
     if result.returncode:

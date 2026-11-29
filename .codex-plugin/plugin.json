@@ -1,0 +1,12 @@
+{
+  "name": "slides-skill-creator",
+  "description": "Create and maintain on-brand slide deck skills from a shared, versioned Engine.",
+  "version": "0.1.2",
+  "author": {
+    "name": "hoaj"
+  },
+  "homepage": "https://github.com/hoaj/slides-skill-creator",
+  "repository": "https://github.com/hoaj/slides-skill-creator",
+  "license": "MIT",
+  "skills": "./skills/"
+}

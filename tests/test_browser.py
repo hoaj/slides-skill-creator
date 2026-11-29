@@ -96,6 +96,35 @@ class BrowserTest(BrowserCase):
         self.assertEqual(self.page.inner_text(".deck-classification"), self.manifest["defaultClassification"])
         self.page.evaluate("() => localStorage.clear()")
 
+    def test_each_edit_is_saved_once_however_often_edit_mode_was_opened(self):
+        self.assertEqual(self.page.evaluate("""() => {
+            let saves = 0;
+            for (let i = 0; i < 6; i++) deck.toggleEdit();      // ends closed
+            deck.toggleEdit();
+            deck._save = () => { saves++; };
+            deck.slides[0].querySelector('[contenteditable]').dispatchEvent(new Event('input', { bubbles: true }));
+            return saves;
+        }"""), 1)
+        self.page.evaluate("() => { delete deck._save; deck.toggleEdit(); localStorage.clear(); }")
+
+    def test_an_export_during_a_counters_animation_keeps_its_final_value(self):
+        shown = self.page.evaluate("""async () => {
+            const el = document.createElement('div');
+            el.className = 'counter-stat';
+            el.dataset.to = '1234';
+            deck.slides[1].querySelector('.slide-content').appendChild(el);
+            deck.go(1);
+            await new Promise(r => setTimeout(r, 150));
+            const during = el.textContent;
+            deck._pdfPrep();
+            await new Promise(r => setTimeout(r, 300));
+            const after = el.textContent;
+            deck._teardownPDF();
+            return [during, after];
+        }""")
+        self.assertNotEqual(shown[0], "1234")
+        self.assertEqual(shown[1], "1234")
+
     def test_edit_mode_persists_text(self):
         self.page.keyboard.press("e")
         self.assertEqual(self.page.get_attribute("#headline", "contenteditable"), "true")
