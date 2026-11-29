@@ -37,20 +37,19 @@ Install the Generator.
 Claude Code:
 
 ```text
-/plugin marketplace add hoaj/plugins
+/plugin marketplace add hoaj/agent-marketplace
 /plugin install slides-skill-creator@hoaj
 ```
 
 GitHub Copilot CLI:
 
 ```sh
-copilot plugin marketplace add hoaj/plugins
+copilot plugin marketplace add hoaj/agent-marketplace
 copilot plugin install slides-skill-creator@hoaj
 ```
 
 Cursor: Settings, Plugins, Add marketplace, `hoaj/slides-skill-creator`, then install
-**slides-skill-creator**. Cursor's marketplaces cannot list a plugin from another repo, so this
-repo has its own.
+**slides-skill-creator**.
 
 Then ask your agent. To try it on the fictional brand Acme first:
 
