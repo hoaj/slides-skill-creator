@@ -4,6 +4,7 @@ import os
 import pathlib
 import re
 import shutil
+import signal
 import subprocess
 import sys
 import tempfile
@@ -297,9 +298,16 @@ class UpgradeTest(unittest.TestCase):
         self.assertIn("Local rules", result.stderr)
 
     def test_continue_after_a_failed_push_or_pr_raises_the_version_once(self):
+        manifest = self.repo / ".claude-plugin" / "plugin.json"
+        manifest.write_text(json.dumps({**json.loads(manifest.read_text()), "x": {"version": "0.1.0"}}, indent=2))
+        self.commit("a nested version of the maintainer's own")
         self.assertEqual(self.deck("upgrade", "--to", NEW).returncode, 3)
         self.resolve()
-        hook = self.work / "remote.git" / "hooks" / "pre-receive"
+        remote = self.work / "remote.git"
+        # A global core.hooksPath would hide the hook.
+        subprocess.run(["git", "-C", str(remote), "config", "core.hooksPath", str(remote / "hooks")], check=True)
+        hook = remote / "hooks" / "pre-receive"
+        hook.parent.mkdir(exist_ok=True)
         hook.write_text("#!/bin/sh\nexit 1\n")
         hook.chmod(0o755)
         self.assertEqual(self.upgrade_script("continue").returncode, 1)
@@ -314,6 +322,7 @@ class UpgradeTest(unittest.TestCase):
             self.assertEqual(json.loads((self.repo / path).read_text())["version"], "0.1.1")
         recorded = json.loads((self.skill / "engine.lock").read_text())
         self.assertEqual(recorded["starterValues"]["version"], "0.1.1")
+        self.assertEqual(json.loads((self.repo / ".claude-plugin/plugin.json").read_text())["x"], {"version": "0.1.0"})
         self.assertEqual(self.git("rev-list", "--count", "main..HEAD").strip(), "1")
 
     def test_a_decision_removed_from_the_file_is_still_open(self):
@@ -333,7 +342,8 @@ class UpgradeTest(unittest.TestCase):
         decisions.write_text(done)
         self.assertEqual(self.upgrade_script("continue").returncode, 0)
 
-    @unittest.skipIf(os.name == "nt", "process groups are POSIX")
+    @unittest.skipIf(os.name == "nt" or signal.getsignal(signal.SIGINT) == signal.SIG_IGN,
+                     "needs POSIX process groups and SIGINT")
     def test_ctrl_c_during_either_download_leaves_no_upgrade_in_progress(self):
         for version in (NEW, OLD):
             result = subprocess.run([sys.executable, str(self.skill / "engine" / "deck.py"), "upgrade", "--to", NEW],
@@ -390,6 +400,20 @@ class UpgradeTest(unittest.TestCase):
         self.assertRefused(self.deck("upgrade", "--to", OLD), "never downgrades")
         self.assertIn("already", self.deck("upgrade", "--to", NEW).stdout)
         self.assertRefused(self.deck("upgrade", "--to", "9.9.9"), "no release v9.9.9")
+
+    def test_a_run_outside_an_upgrade_deletes_nothing(self):
+        # Nested, so that whatever a faulty cleanup removes is inside this test's own folder.
+        clone = self.work / "home" / "projects" / "area" / "clone"
+        shutil.copytree(str(self.old_source), str(clone))
+        (self.work / "home" / "projects" / "unrelated.txt").write_text("keep")
+        current = REPO / "upgrade" / "upgrade.py"
+        shutil.copy(str(current), str(clone / "upgrade" / "upgrade.py"))
+        for args in (("start", "--skill", "x", "--to", NEW, "--archive-sha256", "0"), ("continue",), ("abort",)):
+            result = subprocess.run([sys.executable, str(clone / "upgrade" / "upgrade.py"), *args],
+                                    capture_output=True, text=True, env=self.env())
+            self.assertEqual(result.returncode, 1, result.stdout)
+            self.assertTrue((self.work / "home" / "projects" / "unrelated.txt").exists(), args)
+            self.assertIn("`deck.py upgrade`", result.stderr)
 
     def test_an_installed_copy_is_refused(self):
         cache = self.work / ".claude" / "plugins" / "cache" / "m" / "acme-slides"

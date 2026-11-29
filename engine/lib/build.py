@@ -62,8 +62,9 @@ def pptx_font_facts(pack, html):
     for p in files:
         try:
             ft = TTFont(p)
-            family, sub = ft["name"].getDebugName(1), ft["name"].getDebugName(2) or "Regular"
+            family, sub = ft["name"].getDebugName(1), ft["name"].getDebugName(2)
             weight = ft["OS/2"].usWeightClass
+            sub = sub or ("Regular", "Bold", "Italic", "Bold Italic")[ft["head"].macStyle & 3]
             hhea, upem = ft["hhea"], ft["head"].unitsPerEm
             covered |= set(ft.getBestCmap())
         except Exception:
@@ -71,9 +72,10 @@ def pptx_font_facts(pack, html):
         bold, italic = standard.get(sub, (False, sub.endswith("Italic")))
         if italic:
             continue                      # the map is keyed by weight; italic uses the flag
-        fonts[str(weight)] = {"name": family if sub in standard
-                              else f"{family} {sub}".replace(" Italic", "").strip(),
-                              "bold": bold}
+        if family:
+            fonts[str(weight)] = {"name": family if sub in standard
+                                  else f"{family} {sub}".replace(" Italic", "").strip(),
+                                  "bold": bold}
         if natural is None:
             natural = round((hhea.ascender - hhea.descender) / upem, 4)
     used = {ord(c) for c in html if ord(c) > 0x7F}

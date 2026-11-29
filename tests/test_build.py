@@ -266,24 +266,29 @@ class FontFactsTest(unittest.TestCase):
                 return {0xE6: "ae"}
 
         def face(path):
-            family, sub = names[int(path.stem)]
+            family, sub, style = names[int(path.stem)]
             return Face({"name": types.SimpleNamespace(getDebugName={1: family, 2: sub}.get),
                          "OS/2": types.SimpleNamespace(usWeightClass=400 + 100 * int(path.stem)),
                          "hhea": types.SimpleNamespace(ascender=900, descender=-300),
-                         "head": types.SimpleNamespace(unitsPerEm=1000)})
+                         "head": types.SimpleNamespace(unitsPerEm=1000, macStyle=style)})
 
         pack = types.SimpleNamespace(font_files=lambda: [pathlib.Path(f"{i}.woff2") for i in range(len(names))])
         ttlib = types.SimpleNamespace(TTFont=face)
         with mock.patch.dict(sys.modules, {"fontTools": types.ModuleType("fontTools"), "fontTools.ttLib": ttlib}):
             return build.pptx_font_facts(pack, "\u00e6\u2192")
 
-    def test_a_face_without_a_subfamily_name_is_the_familys_regular(self):
-        fonts, natural, missing = self.facts(("Acme Sans", None), ("Acme Sans", "Medium Italic"))
-        self.assertEqual(fonts, {"400": {"name": "Acme Sans", "bold": False}})
+    def test_a_face_without_a_subfamily_name_gets_its_style_from_the_head_table(self):
+        fonts, natural, missing = self.facts(("Acme Sans", None, 0), ("Acme Sans", None, 1),
+                                             ("Acme Sans", None, 2), ("Acme Sans", "Medium Italic", 2))
+        self.assertEqual(fonts, {"400": {"name": "Acme Sans", "bold": False},
+                                 "500": {"name": "Acme Sans", "bold": True}})
         self.assertEqual((natural, missing), (1.2, [0x2192]))
 
+    def test_a_face_without_a_family_name_is_not_mapped(self):
+        self.assertEqual(self.facts((None, None, 0)), ({}, 1.2, [0x2192]))
+
     def test_weights_keep_their_own_names(self):
-        self.assertEqual(self.facts(("Acme Sans", "Regular"), ("Acme Sans", "Medium"))[0],
+        self.assertEqual(self.facts(("Acme Sans", "Regular", 0), ("Acme Sans", "Medium", 0))[0],
                          {"400": {"name": "Acme Sans", "bold": False},
                           "500": {"name": "Acme Sans Medium", "bold": False}})
 

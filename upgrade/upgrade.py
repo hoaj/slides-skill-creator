@@ -247,6 +247,8 @@ def _bump_skill(state):
         path = plugin / manifest
         if path.is_file():
             text = path.read_text(encoding="utf-8")
+            if json.loads(text).get("version") != current:
+                continue
             path.write_text(text.replace(f'"version": "{current}"', f'"version": "{raised}"', 1), encoding="utf-8")
     recorded = json.loads((skill / "engine.lock").read_text(encoding="utf-8"))
     recorded.setdefault("starterValues", {})["version"] = raised
@@ -350,6 +352,9 @@ def main(argv=None):
     sub.add_parser("abort").set_defaults(func=abort)
     args = p.parse_args(argv)
     try:
+        # A failed or finished run deletes STATE, which is some other folder when run from a clone.
+        if STATE.name != "slides-upgrade" or RELEASE != STATE / "new" / "release":
+            raise UpgradeError("this script runs only from an unpacked release. Start with `deck.py upgrade`.")
         return args.func(args)
     except (UpgradeError, releases.ReleaseError, ValueError, OSError) as e:
         print(f"error: {e}", file=sys.stderr)
