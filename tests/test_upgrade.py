@@ -363,6 +363,19 @@ class UpgradeTest(unittest.TestCase):
         self.assertIn("https://github.com/example/acme-slides/pull/1", result.stdout)
         self.assertFalse(self.state.exists())
 
+    def test_a_pr_for_other_commits_or_with_another_draft_status_is_not_taken(self):
+        self.assertEqual(self.deck("upgrade", "--to", NEW).returncode, 3)
+        self.resolve()
+        pr = pathlib.Path(str(self.log) + ".pr")
+        theirs = {"url": "https://github.com/example/acme-slides/pull/9", "headRefOid": "0" * 40, "isDraft": True}
+        pr.write_text(json.dumps([theirs]))
+        for _ in range(2):              # the second time with the commit that was pushed, but not as a draft
+            result = self.upgrade_script("continue")
+            self.assertEqual(result.returncode, 1, result.stdout)
+            self.assertIn("gh pr create", result.stderr)
+            self.assertTrue(self.state.exists())
+            pr.write_text(json.dumps([dict(theirs, headRefOid=self.git("rev-parse", "HEAD").strip(), isDraft=False)]))
+
     def post_checkout(self, script):
         hook = self.repo / ".git" / "hooks" / "post-checkout"
         hook.parent.mkdir(exist_ok=True)
@@ -374,12 +387,29 @@ class UpgradeTest(unittest.TestCase):
     def test_abort_undoes_a_start_that_failed_at_the_checkout(self):
         hook = self.post_checkout("exit 1\n")
         self.assertEqual(self.deck("upgrade", "--to", NEW).returncode, 1)
-        hook.unlink()
         self.assertIn("already in progress", self.deck("upgrade", "--to", NEW).stderr)
         self.assertEqual(self.upgrade_script("abort").returncode, 0)
         self.assertEqual(self.git("rev-parse", "--abbrev-ref", "HEAD").strip(), "main")
         self.assertEqual(self.git("branch", "--list", "slides-upgrade/*"), "")
+        hook.unlink()
         self.assertEqual(self.deck("upgrade", "--to", NEW).returncode, 3)
+
+    def test_a_checkout_that_changed_nothing_leaves_no_upgrade_in_progress(self):
+        self.git("branch", "slides-upgrade")        # so slides-upgrade/vX cannot be made
+        self.assertRefused(self.deck("upgrade", "--to", NEW), "slides-upgrade")
+
+    def test_abort_keeps_work_on_another_branch(self):
+        self.assertEqual(self.deck("upgrade", "--to", NEW).returncode, 3)
+        self.git("reset", "-q", "--hard")
+        self.git("clean", "-q", "-fd")
+        self.git("checkout", "-q", "main")
+        (self.skill / "SKILL.md").write_text("mine")
+        (self.repo / "new.txt").write_text("mine")
+        result = self.upgrade_script("abort")
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertEqual((self.skill / "SKILL.md").read_text(), "mine")
+        self.assertEqual((self.repo / "new.txt").read_text(), "mine")
+        self.assertEqual(self.git("branch", "--list", "slides-upgrade/*"), "")
 
     def test_abort_works_when_the_branch_was_never_made(self):
         self.assertEqual(self.deck("upgrade", "--to", NEW).returncode, 3)
@@ -406,6 +436,7 @@ class UpgradeTest(unittest.TestCase):
                               env=self.env(FAKE_GH_SLOW=f"release download v{OLD}", FAKE_GH_STARTED=str(started))) as run:
             while not started.exists() and run.poll() is None:
                 time.sleep(0.05)
+            self.assertTrue(started.exists())
             run.send_signal(signal.SIGINT)
             self.assertNotEqual(run.wait(timeout=30), 0)
         time.sleep(3)                   # longer than the slow download would have gone on

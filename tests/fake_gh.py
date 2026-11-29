@@ -15,6 +15,7 @@ import os
 import pathlib
 import shutil
 import signal
+import subprocess
 import sys
 import time
 
@@ -68,7 +69,7 @@ def main(args):
         return 1
     elif command == "pr list":
         made = pathlib.Path(os.environ["FAKE_GH_LOG"] + ".pr")
-        print(made.read_text() if made.exists() else "")
+        print(made.read_text() if made.exists() else "[]")
     elif command == "pr create" and pathlib.Path(os.environ["FAKE_GH_LOG"] + ".pr").exists():
         print("a pull request already exists", file=sys.stderr)
         return 1
@@ -76,7 +77,9 @@ def main(args):
         if os.environ.get("FAKE_GH_LOG"):
             body = pathlib.Path(option(args, "--body-file")).read_text(encoding="utf-8")
             pathlib.Path(os.environ["FAKE_GH_LOG"] + ".body").write_text(body, encoding="utf-8")
-        pathlib.Path(os.environ["FAKE_GH_LOG"] + ".pr").write_text("https://github.com/example/acme-slides/pull/1")
+        pathlib.Path(os.environ["FAKE_GH_LOG"] + ".pr").write_text(json.dumps([
+            {"url": "https://github.com/example/acme-slides/pull/1", "isDraft": "--draft" in args,
+             "headRefOid": subprocess.check_output(["git", "rev-parse", "HEAD"], text=True).strip()}]))
         if os.environ.get("FAKE_GH_LOSE_PR"):
             return 1
         print("https://github.com/example/acme-slides/pull/1")

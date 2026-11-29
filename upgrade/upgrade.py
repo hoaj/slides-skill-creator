@@ -20,6 +20,7 @@ import json
 import pathlib
 import re
 import shutil
+import signal
 import subprocess
 import sys
 
@@ -47,6 +48,10 @@ def git(cwd, *args):
     if result.returncode:
         raise UpgradeError(f"git {' '.join(args)}: {result.stderr.strip()}")
     return result.stdout.strip()
+
+
+def _head(repo):
+    return git(repo, "rev-parse", "--abbrev-ref", "HEAD")
 
 
 def save(state):
@@ -129,6 +134,7 @@ def start(args):
     try:
         return _start(args)
     except BaseException:           # Ctrl-C too
+        signal.signal(signal.SIGINT, signal.SIG_IGN)        # deck.py may pass on the same Ctrl-C
         if STATE.exists() and not (STATE / "state.json").exists():
             shutil.rmtree(str(STATE))
         raise
@@ -160,7 +166,12 @@ def _start(args):
         raise UpgradeError(f"the branch {branch} already exists. Delete it, or finish its pull request.")
     # Saved before the branch is made, so `abort` can undo a checkout that was interrupted.
     save({"repo": str(repo), "baseBranch": base_branch, "branch": branch, "to": new, "stage": "merging"})
-    git(repo, "checkout", "-q", "-b", branch)
+    try:
+        git(repo, "checkout", "-q", "-b", branch)
+    except BaseException:
+        if _head(repo) != branch:       # nothing to undo, and the user's own work to keep
+            (STATE / "state.json").unlink()
+        raise
 
     engine = merge.three_way(read_tree(STATE / "base" / "release" / "engine"), read_tree(skill / "engine"),
                              read_tree(RELEASE / "engine"), skill / "engine", "engine", RELEASE / "engine")
@@ -293,14 +304,19 @@ def pr_body(state, result, draft_reasons, versions):
 
 
 def _open_pr(repo, args, branch):
-    """The new PR's URL, or the one GitHub made although `gh` reported a failure, now or before."""
+    """The new PR's URL, or the one GitHub made although `gh` reported a failure, now or before.
+
+    Another PR can have a branch of the same name, so the commit and the draft status must match.
+    """
     try:
         return releases.gh(*args, cwd=str(repo)).stdout.strip()
     except releases.ReleaseError:
-        found = releases.gh("pr", "list", "--head", branch, "--json", "url", "-q", ".[].url", cwd=str(repo)).stdout
-        if not found.strip():
-            raise
-        return found.split()[0]
+        found = releases.gh("pr", "list", "--head", branch, "--json", "url,headRefOid,isDraft", cwd=str(repo)).stdout
+        ours = (git(repo, "rev-parse", "HEAD"), "--draft" in args)
+        for pr in json.loads(found):
+            if (pr["headRefOid"], pr["isDraft"]) == ours:
+                return pr["url"]
+        raise
 
 
 def finish(state, draft):
@@ -343,13 +359,18 @@ def finish(state, draft):
 def abort(_args):
     state = load()
     repo = state["repo"]
-    git(repo, "reset", "-q", "--hard")
-    git(repo, "clean", "-q", "-fd")
-    git(repo, "checkout", "-q", state["baseBranch"])
+    if _head(repo) == state["branch"]:          # else the changes there are the user's own
+        git(repo, "reset", "-q", "--hard")
+        git(repo, "clean", "-q", "-fd")
+        try:
+            git(repo, "checkout", "-q", state["baseBranch"])
+        except UpgradeError:
+            if _head(repo) != state["baseBranch"]:      # else only a hook failed
+                raise
     if git(repo, "branch", "--list", state["branch"]):
         git(repo, "branch", "-q", "-D", state["branch"])
     shutil.rmtree(str(STATE))
-    print(f"The upgrade to {state['to']} was undone. The repo is back on {state['baseBranch']}.")
+    print(f"The upgrade to {state['to']} was undone. The repo is on {_head(repo)}.")
     return 0
 
 
