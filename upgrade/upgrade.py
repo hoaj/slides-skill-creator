@@ -110,11 +110,15 @@ def write_decisions(state):
     (STATE / "decisions.md").write_text("\n".join(lines), encoding="utf-8")
 
 
-def read_decisions():
-    """[(title, decision)] from decisions.md, or an error naming the items still open."""
+def read_decisions(items):
+    """[(title, decision)] for every item in decisions.md, or an error naming the ones still open."""
     text = (STATE / "decisions.md").read_text(encoding="utf-8")
-    found = re.findall(r"^## \d+\. ([^\n]+)\n.*?^Decision:[ \t]*([^\n]*)", text, re.M | re.S)
-    open_items = [title for title, decision in found if not decision.strip() or decision.strip() == "TODO"]
+    sections = dict(re.findall(r"^## (\d+)\. [^\n]*\n(.*?)(?=^## \d+\. |\Z)", text, re.M | re.S))
+    found = []
+    for n, item in enumerate(items, 1):
+        decision = re.search(r"^Decision:[ \t]*([^\n]*)", sections.get(str(n), ""), re.M)
+        found.append((item["title"], decision.group(1).strip() if decision else ""))
+    open_items = [title for title, decision in found if decision in ("", "TODO")]
     if open_items:
         raise UpgradeError("these items still need a decision in decisions.md: " + ", ".join(open_items))
     return found
@@ -124,7 +128,7 @@ def start(args):
     """Until the upgrade branch exists, a failure removes the state, so nothing is in progress."""
     try:
         return _start(args)
-    except Exception:
+    except BaseException:           # Ctrl-C too
         if STATE.exists() and not (STATE / "state.json").exists():
             shutil.rmtree(str(STATE))
         raise
@@ -207,7 +211,7 @@ def resume(args):
     if state["stage"] == "merging":
         raise UpgradeError("the merge did not finish. Undo it with `abort` and start again.")
     if state["stage"] == "decisions":
-        resolved = read_decisions()
+        resolved = read_decisions(state["decisions"])
         marked = [item["title"] for item in state["decisions"] if item.get("file") and merge.has_markers(item["file"])]
         if marked:
             raise UpgradeError("these files still hold conflict markers: " + ", ".join(marked))
@@ -232,9 +236,13 @@ def bump(version, old_engine, new_engine):
 
 
 def _bump_skill(state):
+    """(old, new) version. A `continue` after a failed push or PR must not raise it again."""
     plugin, skill = pathlib.Path(state["plugin"]), pathlib.Path(state["skill"])
-    current = json.loads((plugin / MANIFESTS[0]).read_text(encoding="utf-8"))["version"]
-    raised = bump(current, state["from"], state["to"])
+    if "skillVersions" not in state:
+        current = json.loads((plugin / MANIFESTS[0]).read_text(encoding="utf-8"))["version"]
+        state["skillVersions"] = [current, bump(current, state["from"], state["to"])]
+        save(state)
+    current, raised = state["skillVersions"]
     for manifest in MANIFESTS:
         path = plugin / manifest
         if path.is_file():
@@ -304,7 +312,8 @@ def finish(state, draft):
     body = STATE / "pr.md"
     body.write_text(pr_body(state, result, reasons, versions) + "\n", encoding="utf-8")
     git(repo, "add", "-A")
-    git(repo, "commit", "-q", "-m", f"Upgrade the Engine to {state['to']}")
+    if git(repo, "status", "--porcelain"):
+        git(repo, "commit", "-q", "-m", f"Upgrade the Engine to {state['to']}")
     git(repo, "push", "-q", "-u", "origin", state["branch"])
     args = ["pr", "create", "--base", state["baseBranch"], "--head", state["branch"],
             "--title", f"Upgrade the Engine to {state['to']}", "--body-file", str(body)]

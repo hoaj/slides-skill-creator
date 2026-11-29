@@ -62,7 +62,7 @@ def pptx_font_facts(pack, html):
     for p in files:
         try:
             ft = TTFont(p)
-            family, sub = ft["name"].getDebugName(1), ft["name"].getDebugName(2)
+            family, sub = ft["name"].getDebugName(1), ft["name"].getDebugName(2) or "Regular"
             weight = ft["OS/2"].usWeightClass
             hhea, upem = ft["hhea"], ft["head"].unitsPerEm
             covered |= set(ft.getBestCmap())

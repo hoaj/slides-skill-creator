@@ -80,8 +80,9 @@ def run(to=None, check_only=False):
     state.mkdir(parents=True)
     try:
         _, archive_sha = releases.fetch(target, state / "new")
-    except Exception:
-        shutil.rmtree(str(state), ignore_errors=True)
+        return subprocess.call([sys.executable, str(script), "start", "--skill", str(SKILL),
+                                "--to", target, "--archive-sha256", archive_sha])
+    except BaseException:           # Ctrl-C too. With a state.json, `continue` and `abort` work.
+        if not (state / "state.json").exists():
+            shutil.rmtree(str(state), ignore_errors=True)
         raise
-    return subprocess.call([sys.executable, str(script), "start", "--skill", str(SKILL),
-                            "--to", target, "--archive-sha256", archive_sha])

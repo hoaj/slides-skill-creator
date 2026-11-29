@@ -2,6 +2,7 @@
 import json
 import os
 import pathlib
+import re
 import shutil
 import subprocess
 import sys
@@ -294,6 +295,54 @@ class UpgradeTest(unittest.TestCase):
         result = self.upgrade_script("continue")
         self.assertEqual(result.returncode, 1)
         self.assertIn("Local rules", result.stderr)
+
+    def test_continue_after_a_failed_push_or_pr_raises_the_version_once(self):
+        self.assertEqual(self.deck("upgrade", "--to", NEW).returncode, 3)
+        self.resolve()
+        hook = self.work / "remote.git" / "hooks" / "pre-receive"
+        hook.write_text("#!/bin/sh\nexit 1\n")
+        hook.chmod(0o755)
+        self.assertEqual(self.upgrade_script("continue").returncode, 1)
+        hook.unlink()
+        for failing in ("release list", "pr create"):
+            result = self.upgrade_script("continue", FAKE_GH_FAIL=failing)
+            self.assertEqual(result.returncode, 1, result.stdout)
+        result = self.upgrade_script("continue")
+        self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
+        self.assertIn("from 0.1.0 to 0.1.1", result.stdout)
+        for path in (".claude-plugin/plugin.json", ".cursor-plugin/plugin.json", ".github/plugin/plugin.json"):
+            self.assertEqual(json.loads((self.repo / path).read_text())["version"], "0.1.1")
+        recorded = json.loads((self.skill / "engine.lock").read_text())
+        self.assertEqual(recorded["starterValues"]["version"], "0.1.1")
+        self.assertEqual(self.git("rev-list", "--count", "main..HEAD").strip(), "1")
+
+    def test_a_decision_removed_from_the_file_is_still_open(self):
+        self.local_edits()
+        self.deck("upgrade", "--to", NEW)
+        self.resolve()
+        decisions = self.state / "decisions.md"
+        done = decisions.read_text()
+        first, second, rest = re.split(r"^(?=## [23]\. )", done, flags=re.M)
+        title = second.splitlines()[0][len("## 2. "):]
+        for text in (first + rest, first + second.replace("Decision: kept the local wording.", "") + rest):
+            decisions.write_text(text)
+            result = self.upgrade_script("continue")
+            self.assertEqual(result.returncode, 1, result.stdout)
+            self.assertIn("still need a decision", result.stderr)
+            self.assertTrue(result.stderr.strip().endswith(f": {title}"), result.stderr)
+        decisions.write_text(done)
+        self.assertEqual(self.upgrade_script("continue").returncode, 0)
+
+    @unittest.skipIf(os.name == "nt", "process groups are POSIX")
+    def test_ctrl_c_during_either_download_leaves_no_upgrade_in_progress(self):
+        for version in (NEW, OLD):
+            result = subprocess.run([sys.executable, str(self.skill / "engine" / "deck.py"), "upgrade", "--to", NEW],
+                                    cwd=str(self.work), capture_output=True, text=True, start_new_session=True,
+                                    env=self.env(FAKE_GH_INTERRUPT=f"release download v{version}"))
+            self.assertNotEqual(result.returncode, 0)
+            self.assertIn("KeyboardInterrupt", result.stderr)
+            self.assertFalse(self.state.exists(), version)
+        self.assertEqual(self.deck("upgrade", "--to", NEW).returncode, 3)
 
     def test_abort_puts_the_repo_back(self):
         self.local_edits()

@@ -1,8 +1,14 @@
 import json
+import pathlib
 import re
+import sys
+import types
 import unittest
+from unittest import mock
 
-from tests.helpers import TEMPLATE, WorkspaceCase
+from tests.helpers import ENGINE, TEMPLATE, WorkspaceCase
+
+sys.path.insert(0, str(ENGINE))
 
 
 def deep_del(manifest, dotted):
@@ -247,6 +253,39 @@ class PackFeaturesTest(WorkspaceCase):
         result = self.ws.build("plain", template=path, out="terms.html")
         self.assertEqual(result.returncode, 0)
         self.assertIn("key terms:", result.stderr)
+
+
+class FontFactsTest(unittest.TestCase):
+    """pptx_font_facts on made-up faces, so it needs no fonttools."""
+
+    def facts(self, *names):
+        from lib import build
+
+        class Face(dict):
+            def getBestCmap(self):
+                return {0xE6: "ae"}
+
+        def face(path):
+            family, sub = names[int(path.stem)]
+            return Face({"name": types.SimpleNamespace(getDebugName={1: family, 2: sub}.get),
+                         "OS/2": types.SimpleNamespace(usWeightClass=400 + 100 * int(path.stem)),
+                         "hhea": types.SimpleNamespace(ascender=900, descender=-300),
+                         "head": types.SimpleNamespace(unitsPerEm=1000)})
+
+        pack = types.SimpleNamespace(font_files=lambda: [pathlib.Path(f"{i}.woff2") for i in range(len(names))])
+        ttlib = types.SimpleNamespace(TTFont=face)
+        with mock.patch.dict(sys.modules, {"fontTools": types.ModuleType("fontTools"), "fontTools.ttLib": ttlib}):
+            return build.pptx_font_facts(pack, "\u00e6\u2192")
+
+    def test_a_face_without_a_subfamily_name_is_the_familys_regular(self):
+        fonts, natural, missing = self.facts(("Acme Sans", None), ("Acme Sans", "Medium Italic"))
+        self.assertEqual(fonts, {"400": {"name": "Acme Sans", "bold": False}})
+        self.assertEqual((natural, missing), (1.2, [0x2192]))
+
+    def test_weights_keep_their_own_names(self):
+        self.assertEqual(self.facts(("Acme Sans", "Regular"), ("Acme Sans", "Medium"))[0],
+                         {"400": {"name": "Acme Sans", "bold": False},
+                          "500": {"name": "Acme Sans Medium", "bold": False}})
 
 
 if __name__ == "__main__":
