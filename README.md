@@ -6,8 +6,8 @@ getting the shared Engine's fixes.
 [![CI](https://github.com/hoaj/slides-skill-creator/actions/workflows/ci.yml/badge.svg?branch=main)](https://github.com/hoaj/slides-skill-creator/actions/workflows/ci.yml)
 [![License: MIT](https://img.shields.io/badge/license-MIT-blue.svg)](./LICENSE)
 
-slides-skill-creator is a **Generator** for coding agents (Claude Code, Cursor, GitHub Copilot
-CLI). From a brand's guidelines, logo, fonts, icons or PowerPoint template it makes a **Slides
+slides-skill-creator is a **Generator** for coding agents (Claude Code, GitHub Copilot CLI, Codex,
+Cursor). From a brand's guidelines, logo, fonts, icons or PowerPoint template it makes a **Slides
 skill**: a plugin in a repo you own that builds decks as one self-contained HTML file, which
 presents, edits inline and exports to PDF or editable PowerPoint. The brand lives in a **Brand
 pack** (data, CSS, an SVG logo, fonts and icons, no code). The code that builds decks is the
@@ -48,8 +48,7 @@ copilot plugin marketplace add hoaj/agent-marketplace
 copilot plugin install slides-skill-creator@hoaj
 ```
 
-Cursor: Settings, Plugins, Add marketplace, `hoaj/slides-skill-creator`, then install
-**slides-skill-creator**.
+Codex and Cursor: see [hoaj/agent-marketplace](https://github.com/hoaj/agent-marketplace#install).
 
 Then ask your agent. To try it on the fictional brand Acme first:
 
@@ -159,7 +158,7 @@ and its dependencies under their own licences, in [`engine/licenses/`](./engine/
 
 | | |
 |---|---|
-| Coding agents | Claude Code, Cursor and GitHub Copilot CLI. Codex is the first follow-up |
+| Coding agents | developed and tested in Claude Code; also listed for GitHub Copilot CLI, Codex and Cursor. Slides skills get manifests for Claude Code, Copilot CLI and Cursor |
 | Python | 3.8 or newer, standard library only for building decks |
 | Optional, as `deck.py doctor` reports | `python-pptx` and `playwright` for PowerPoint export and import; `fonttools` and `brotli` for font files; `numpy`, `pymupdf` and `pillow` with Chrome for `compare` |
 | PowerPoint calibration | optional; exported through PowerPoint on macOS, or by hand elsewhere |

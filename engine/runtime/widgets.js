@@ -8,6 +8,7 @@
    - Embed:  iframe.embed-frame[data-src] (src set lazily on activate) */
 window.DeckWidgets = {
   _wired: new WeakSet(),
+  _counting: new WeakMap(),      // counter -> the frame its animation waits for
 
   /* opts.instant — jump widgets straight to their final value (no animation).
      Used by PDF export so the snapshot captures the end-state. */
@@ -40,15 +41,16 @@ window.DeckWidgets = {
   _count(el, instant) {
     const to = +el.dataset.to, dec = +(el.dataset.decimals || 0), dur = 1100;
     const render = v => { el.textContent = this._formatNumber(v, dec) + (el.dataset.suffix || ''); };
+    cancelAnimationFrame(this._counting.get(el));     // else it would overwrite the value set here
     if (instant) { render(to); return; }
     const t0 = performance.now();
     const tick = (t) => {
       const k = Math.min(1, (t - t0) / dur);
       const e = 1 - Math.pow(1 - k, 3);
       render(to * e);
-      if (k < 1) requestAnimationFrame(tick);
+      if (k < 1) this._counting.set(el, requestAnimationFrame(tick));
     };
-    requestAnimationFrame(tick);
+    this._counting.set(el, requestAnimationFrame(tick));
   },
 
   _wireToggles(slide) {
