@@ -103,6 +103,14 @@ class CliTest(WorkspaceCase):
         self.assertEqual(result.returncode, 1)
         self.assertIn("themes", result.stdout)
 
+    def test_doctor_runs_when_the_build_code_is_broken(self):
+        build = self.ws.engine / "lib" / "build.py"
+        text = build.read_text(encoding="utf-8")
+        self.addCleanup(build.write_text, text, encoding="utf-8")
+        build.write_text("<<<<<<< ours\n" + text, encoding="utf-8")
+        result = self.ws.stdlib("doctor")
+        self.assertEqual(result.returncode, 0, result.stderr)
+
     def test_doctor_report_is_redacted(self):
         self.ws.add_pack("northwind")
         result = self.ws.stdlib("doctor", "--report")

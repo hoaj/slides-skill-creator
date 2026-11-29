@@ -13,10 +13,10 @@ import shutil
 import sys
 from importlib.metadata import PackageNotFoundError, version as package_version
 
-from . import build, lock, packs
-from .common import ENGINE, RUNTIME, SKILL, DeckError
+from . import lock, packs
+from .common import ENGINE, RUNTIME, RUNTIME_MARKERS, SKILL, DeckError
 
-ENGINE_FILES = tuple(build.RUNTIME_MARKERS.values())
+ENGINE_FILES = tuple(RUNTIME_MARKERS.values())
 # (import name, package name, what it is for)
 OPTIONAL = (("pptx", "python-pptx", "export-pptx and extract-pptx"),
             ("playwright", "playwright", "export-pptx"),

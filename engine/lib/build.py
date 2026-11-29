@@ -18,7 +18,7 @@ import re
 import sys
 
 from . import layouts, packs, playbook, textchecks
-from .common import RUNTIME, DeckError, display, ensure_outside_skill
+from .common import RUNTIME, RUNTIME_MARKERS, DeckError, display, ensure_outside_skill
 
 # An inlined SVG's XML prolog means nothing inside an HTML document.
 XML_PROLOG = re.compile(r"^\s*<\?xml[^>]*\?>\s*")
@@ -30,18 +30,6 @@ DECK_TYPE_ATTR = re.compile(r'\s+data-deck-type="([^"]*)"')
 LAYOUT_ATTR = re.compile(r'\bdata-layout="([^"]*)"')
 FONT_URL = re.compile(r"""url\(\s*(['"]?)(fonts/[^'")\s]+)\1\s*\)""")
 FONT_TYPES = {".woff2": "font/woff2", ".woff": "font/woff", ".ttf": "font/ttf", ".otf": "font/otf"}
-
-RUNTIME_MARKERS = {
-    "/*__VIEWPORT__*/": "viewport-base.css",
-    "/*__WIDGETS_CSS__*/": "widgets.css",
-    "/*__CHROME__*/": "chrome.css",
-    "/*__WIDGETS_JS__*/": "widgets.js",
-    "/*__CONTROLLER_JS__*/": "deck-controller.js",
-    "/*__CONTRAST_JS__*/": "contrast-guard.js",
-    "/*__EDIT_ICONS_JS__*/": "edit-icons.js",
-    "/*__PPTX_EXPORT_JS__*/": "pptx-export.js",
-    "/*__PPTXGEN_JS__*/": "pptxgen.bundle.js",
-}
 
 
 def pptx_font_facts(pack, html):
